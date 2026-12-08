@@ -939,7 +939,10 @@
       const passed    = new Set((allEntries || [])
         .filter(e => Math.round(e.bestPercent) >= threshold)   // same rounded % that pitch.html logs and checks
         .map(e => fmtPitchLevel(e.level)));
-      const order = pitchLevelOrder(isOrch);
+      // 7th grade orchestra only works through the 7.x levels (7.1 → 7.2 → … → 7.13),
+      // so unpassed 5th/6th grade levels never pull a 7th grader back to 5.1
+      const is7thOrch = isOrch && grade === '7';
+      const order = pitchLevelOrder(isOrch).filter(lvl => !is7thOrch || lvl.startsWith("7."));
       const next  = order.find(lvl => !passed.has(lvl));
       return next || order[order.length - 1];   // everything passed → last level
     }
@@ -962,8 +965,7 @@
     // Pitch Up Next URL: goes straight to the quiz at the student's unlock frontier
     function buildPitchUrl(bestScore, allEntries) {
       if (IS_TEACHER) return "pitch.html?menu=true";   // teacher: pick any level
-      // 7th graders always start at 7.1 regardless of prior pitch history
-      if (grade === '7' && (!bestScore || bestScore.level < 7.1)) return "pitch.html?level=7.1";
+      // (7th grade orchestra starts at 7.1 — handled in pitchFrontier)
       const entries = (allEntries && allEntries.length) ? allEntries : (bestScore ? [bestScore] : []);
       return "pitch.html?level=" + pitchFrontier(entries);
     }
