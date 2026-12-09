@@ -375,15 +375,25 @@ function ev(code) {
   if (tup) d = d * 2 / 3;
   return { d, type: TYPE_NAME[t], dot, rest, tup };
 }
-function mkCell(id, codes) {
+function mkCell(id, codes, extra) {
   const events = codes.map(ev);
-  return { id, events, len: events.reduce((a, e) => a + e.d, 0) };
+  return Object.assign({ id, events, len: events.reduce((a, e) => a + e.d, 0) }, extra || {});
 }
+// Four-16th groups with a pitch pattern (Dec 2026):
+//   same  = one note four times (A A A A)
+//   pairs = two notes, each twice (A A B B)
+//   diff  = four different notes (A B C D)   — id 'ssss' kept so saved settings still work
+const SIXTEENTH_PATTERNS = {
+  same:  { title: 'Four 16ths: the same note 4 times',      iconY: [0, 0, 0, 0] },
+  pairs: { title: 'Four 16ths: two notes, each played twice', iconY: [0, 0, -5, -5] },
+  diff:  { title: 'Four 16ths: four different notes',        iconY: [0, -3, -6, -9] },
+};
+const ssssCell = (id, rule) => mkCell(id, ['s','s','s','s'], { pitchRule: rule, title: SIXTEENTH_PATTERNS[rule].title, iconY: SIXTEENTH_PATTERNS[rule].iconY });
 
 const SIMPLE_GROUPS = [
   { name: 'Basic Notes', cells: [mkCell('w',['w']), mkCell('h',['h']), mkCell('q',['q'])] },
   { name: 'Basic Rests', cells: [mkCell('wr',['wr']), mkCell('hr',['hr']), mkCell('qr',['qr'])] },
-  { name: 'Simple Beamed Notes', cells: [mkCell('ee',['e','e']), mkCell('ssss',['s','s','s','s'])] },
+  { name: 'Simple Beamed Notes', cells: [mkCell('ee',['e','e']), ssssCell('ssss-same','same'), ssssCell('ssss-pairs','pairs'), ssssCell('ssss','diff')] },
   { name: 'Mixed Beamed Notes', cells: [mkCell('sse',['s','s','e']), mkCell('ess',['e','s','s']), mkCell('ses',['s','e','s'])] },
   { name: 'Tuplets', cells: [mkCell('qt3',['qt','qt','qt']), mkCell('et3',['et','et','et'])] },
   { name: 'Dotted Note Combinations', cells: [mkCell('h.',['h.']), mkCell('q.e',['q.','e']), mkCell('eq.',['e','q.']), mkCell('e.s',['e.','s']), mkCell('se.',['s','e.'])] },
@@ -738,11 +748,16 @@ function generateMelody(notes, chords, key, minMidi, maxMidi, maxSteps) {
         if (needResolve && Math.abs(k - prev) !== 1) return null;
         seq.push(k); needResolve = false; continue;
       }
+      if (n.follow) {                                 // 16th pattern: repeat the previous note
+        seq.push(prev); continue;                     // (a pending resolution carries over)
+      }
       let cands = i === 0 ? ks.filter(k => isCT(k, n.bar)) : ks.filter(k => okInt(prev, k));
       if (n.final && cadenceOk) cands = cands.filter(k => deg(k) === 0 && Math.abs(k - prev) === 1);
       else if (n.penult && cadenceOk) cands = cands.filter(k => (deg(k) === 1 && ks.includes(k - 1)) || (deg(k) === 6 && ks.includes(k + 1)));
       else if (n.phraseEnd) cands = cands.filter(k => isCT(k, n.bar));
       if (needResolve) cands = cands.filter(k => Math.abs(k - prev) === 1);
+      if (n.changeFromPrev) cands = cands.filter(k => k !== prev);
+      if (n.distinctFrom) cands = cands.filter(k => !n.distinctFrom.some(j => seq[j] === k));
       // leading tone goes up to the tonic (unless it just moves inside the same V chord)
       if (i > 0 && hasLT && deg(prev) === 6) {
         const sameChord = notes[i - 1].bar === n.bar && isCT(prev, n.bar) && !n.phraseEnd;
@@ -789,7 +804,7 @@ function generateMelody(notes, chords, key, minMidi, maxMidi, maxSteps) {
       run = dir !== 0 && dir === lastDir ? run + 1 : 1;
       if (run > 6) p += 0.5;                                             // endless scale runs
       if (dir) lastDir = dir;
-      if (!isCT(seq[i - 1], notes[i - 1].bar) && Math.abs(mv) !== 1) p += 2; // unresolved non-chord tone
+      if (mv !== 0 && !isCT(seq[i - 1], notes[i - 1].bar) && Math.abs(mv) !== 1) p += 2; // unresolved non-chord tone
     }
     const ratio = leaps / (N - 1);
     if (ratio > 0.4) p += (ratio - 0.4) * 15;
@@ -810,7 +825,7 @@ function generateMelody(notes, chords, key, minMidi, maxMidi, maxSteps) {
   }
 
   let best = null, bestScore = Infinity, found = 0;
-  for (let t = 0; t < 400 && found < 150; t++) {
+  for (let t = 0; t < 900 && found < 150; t++) {
     const seq = attempt();
     if (!seq) continue;
     found++;
@@ -841,7 +856,7 @@ function buildExcerpt(settings) {
   const key = makeKey(tonic, settings.scale);
 
   let rh = null, chords = null, notes = null, mel = null;
-  for (let tries = 0; tries < 6 && !mel; tries++) {
+  for (let tries = 0; tries < 15 && !mel; tries++) {
     rh = generateRhythm(meter, cells, nM, phrases, rep);
     chords = planChords(nM, phrases, settings.scale, rh.copyOf, rh.pitchCopy);
     // note list with metric info
@@ -850,10 +865,17 @@ function buildExcerpt(settings) {
     rh.measures.forEach((cellsInBar, m) => {
       barNoteIdx[m] = [];
       let pos = 0;
-      for (const c of cellsInBar) for (const e of c.events) {
+      for (const c of cellsInBar) {
+       let gi = 0;                       // index of this note inside its cell
+       const groupStart = notes.length;
+       for (const e of c.events) {
         if (!e.rest) {
           barNoteIdx[m].push(notes.length);
+          const rule = c.pitchRule;
           notes.push({
+            follow: (rule === 'same' && gi > 0) || (rule === 'pairs' && (gi === 1 || gi === 3)),  // repeat the previous note
+            changeFromPrev: rule === 'pairs' && gi === 2,                                         // second pair = new note
+            distinctFrom: rule === 'diff' && gi > 0 ? [...Array(gi).keys()].map(j => groupStart + j) : null,
             bar: m, d: e.d,
             downbeat: pos === 0,
             onBeat: Math.abs(pos % meter.beatTicks) < 1e-9,
@@ -861,8 +883,10 @@ function buildExcerpt(settings) {
             short: e.d <= 4,
             copyFrom: -1,
           });
+          gi++;
         }
         pos += e.d;
+       }
       }
     });
     rh.measures.forEach((_, m) => {
@@ -878,15 +902,30 @@ function buildExcerpt(settings) {
       notes[notes.length - 1].copyFrom = -1;
       if (notes.length > 1) { notes[notes.length - 2].penult = true; notes[notes.length - 2].copyFrom = -1; }
     }
+    for (let i = notes.length - 1; i > 0; i--) {
+      const n = notes[i];
+      if (!n.follow) continue;
+      if (n.penult) notes[i - 1].penult = true;
+      if (n.phraseEnd) notes[i - 1].phraseEnd = true;
+      if (n.final) notes[i - 1].final = true;    // (never happens: the last note is a long note)
+    }
     mel = generateMelody(notes, chords, key, settings.rangeMin, settings.rangeMax, settings.maxInterval);
   }
   let pitchKs, warnings;
   if (mel && mel.error) return { error: mel.error };
   if (mel) { pitchKs = mel.ks; warnings = [...mel.warnings]; }
   else {
-    const pr = generatePitches(notes.length, key, settings.rangeMin, settings.rangeMax, settings.maxInterval);
-    if (pr.error) return { error: pr.error };
-    pitchKs = pr.ks; warnings = [...pr.warnings];
+    // simple fallback; try until "four different notes" groups come out different
+    const groupsOk = ks => notes.every((n, i) => !n.distinctFrom || !n.distinctFrom.some(j => ks[j] === ks[i]));
+    let pr = null;
+    for (let t = 0; t < 200; t++) {
+      pr = generatePitches(notes.length, key, settings.rangeMin, settings.rangeMax, settings.maxInterval);
+      if (pr.error) return { error: pr.error };
+      if (groupsOk(pr.ks)) break;
+    }
+    pitchKs = pr.ks.slice(); warnings = [...pr.warnings];
+    // keep the 16th-note repeat patterns (same / pairs) even in the fallback
+    notes.forEach((n, i) => { if (n.follow && i > 0) pitchKs[i] = pitchKs[i - 1]; });
   }
 
   let pi = 0;
@@ -1097,8 +1136,9 @@ function cellIcon(cell) {
       return;
     }
     const open = e.type === 'whole' || e.type === 'half';
-    parts.push(`<ellipse cx="${cx}" cy="${BASE}" rx="4.4" ry="3.2" transform="rotate(-20 ${cx} ${BASE})" fill="${open ? '#fff' : '#111'}" stroke="#111" stroke-width="${open ? 1.5 : 1}"/>`);
-    if (e.type !== 'whole') parts.push(`<line x1="${stemX(i)}" y1="${BASE - 1}" x2="${stemX(i)}" y2="${STEM_TOP}" stroke="#111" stroke-width="1.2"/>`);
+    const y0 = BASE + ((cell.iconY && cell.iconY[i]) || 0);      // pitch-pattern cells draw note heights
+    parts.push(`<ellipse cx="${cx}" cy="${y0}" rx="4.4" ry="3.2" transform="rotate(-20 ${cx} ${y0})" fill="${open ? '#fff' : '#111'}" stroke="#111" stroke-width="${open ? 1.5 : 1}"/>`);
+    if (e.type !== 'whole') parts.push(`<line x1="${stemX(i)}" y1="${y0 - 1}" x2="${stemX(i)}" y2="${STEM_TOP}" stroke="#111" stroke-width="1.2"/>`);
     if (e.dot) parts.push(`<circle cx="${cx + 8.5}" cy="${BASE}" r="1.5" fill="#111"/>`);
     const nFlags = e.type === 'eighth' ? 1 : e.type === '16th' ? 2 : 0;
     if (nFlags && !beams[i].length) {
@@ -1149,7 +1189,7 @@ function buildRhythmPanel() {
       const fits = cellFitsMeter(c, meter);
       const lab = document.createElement('label');
       lab.className = 'rcell' + (fits ? '' : ' disabled');
-      lab.title = fits ? '' : `Doesn’t fit in ${$('selTime').value}`;
+      lab.title = fits ? (c.title || '') : `Doesn’t fit in ${$('selTime').value}`;
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = checked.has(key);
