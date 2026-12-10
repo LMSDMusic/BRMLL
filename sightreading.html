@@ -161,6 +161,11 @@
   .recent-item { border: 1.5px solid var(--border); border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; font-size: 0.8rem; display: flex; align-items: center; gap: 8px; }
   .recent-item .r-text { flex: 1; }
   .recent-item .r-sub { color: var(--muted); font-size: 0.72rem; }
+  .recent-item .r-num { font-weight: 800; color: var(--blue); min-width: 30px; font-size: 0.85rem; }
+  .btn-del { border-color: #c0392b; color: #c0392b; }
+  .btn-del:hover { background: #c0392b; color: #fff; }
+  .history-pick { display: none; align-items: center; gap: 8px; font-size: 0.85rem; }
+  .history-pick select { max-width: 340px; }
   .msg.ok { display: block; background: #e8f6ee; color: #1d6b3f; }
   .back-link { font-size: 0.85rem; font-weight: 600; color: var(--blue); text-decoration: none; margin-right: 6px; }
   .new-banner {
@@ -256,7 +261,7 @@
     <div class="msg" id="pushMsg"></div>
 
     <div class="divider"></div>
-    <h2>Recent excerpts</h2>
+    <h2 id="recentHeading">Recent excerpts</h2>
     <div id="recentList"><span class="muted-note" style="font-size:0.8rem">Nothing pushed yet.</span></div>
 
     <div class="divider"></div>
@@ -274,6 +279,10 @@
         <div class="excerpt-meta" id="excerptMeta">Choose settings and click Generate.</div>
       </div>
       <div class="spacer"></div>
+      <div class="history-pick" id="historyPick">
+        <label for="selHistory">Excerpt</label>
+        <select id="selHistory"></select>
+      </div>
       <div class="field teacher-only" style="flex-direction:row;align-items:center;gap:8px">
         <label for="selInst" style="font-size:0.85rem">Instrument</label>
         <select id="selInst">
@@ -1264,16 +1273,51 @@ async function renderCurrent() {
       osmd.zoom = Math.round((osmd.zoom - 0.1) * 100) / 100;
       osmd.render();
     }
+    // Student view (Dec 2026): enlarge so 4 bars fill the screen width. Largest zoom
+    // that still keeps 4 bars per line, fits the width, and fits the screen height
+    // (no scrolling); the line is then stretched edge to edge.
+    if (!IS_TEACHER && !showAll && lineCount() <= wantLines) await fitStudentZoom(osmd, el, wantLines, lineCount);
     const bar = document.createElement('div');
     bar.className = 'smooth-bar';
     el.appendChild(bar);
     views[inst] = { osmd, el, bar };
   }
   const meter = METERS[current.settings.time];
-  $('excerptTitle').textContent = current.keyName;
+  $('excerptTitle').textContent = (currentNumber ? '#' + currentNumber + ' · ' : '') + current.keyName;
   $('excerptMeta').textContent = `${current.settings.time} · ${current.measures.length} bar${current.measures.length > 1 ? 's' : ''} · ${meter.compound ? '♩.' : '♩'} = ${current.settings.tempo}`;
   if (!IS_TEACHER && currentStamp) $('excerptMeta').textContent += ` · Sent ${fmtWhen(currentStamp)}`;
   updatePlaybackAvailability();
+}
+
+async function fitStudentZoom(osmd, el, wantLines, lineCount) {
+  osmd.EngravingRules.StretchLastSystemLine = true;   // every line runs the full width
+  // Thin page margins (default 5 units each side grows with zoom), so the music reaches the edges
+  osmd.EngravingRules.PageLeftMargin  = 1.5;
+  osmd.EngravingRules.PageRightMargin = 1.5;
+  osmd.EngravingRules.PageTopMargin   = 1.5;
+  const wrap  = $('scoreWrap');
+  const card  = el.parentElement;
+  const wrapCS = getComputedStyle(wrap), cardCS = getComputedStyle(card);
+  // Height available for the score with no scrolling
+  const availH = wrap.clientHeight - parseFloat(wrapCS.paddingTop) - parseFloat(wrapCS.paddingBottom)
+               - parseFloat(cardCS.paddingTop) - parseFloat(cardCS.paddingBottom)
+               - parseFloat(cardCS.marginBottom) - parseFloat(cardCS.borderTopWidth) - parseFloat(cardCS.borderBottomWidth) - 4;
+  const fits = z => {
+    osmd.zoom = z;
+    osmd.render();
+    const svg = el.querySelector('svg');
+    if (lineCount() > wantLines || !svg) return false;
+    const r = svg.getBoundingClientRect();
+    return r.width <= el.clientWidth + 1 && r.height <= availH;
+  };
+  let lo = osmd.zoom, hi = 3.0;              // lo always fits (or is the existing fallback)
+  if (!fits(lo)) { osmd.zoom = lo; osmd.render(); return; }
+  while (hi - lo > 0.04) {
+    const mid = Math.round(((lo + hi) / 2) * 100) / 100;
+    if (fits(mid)) lo = mid; else hi = mid;
+  }
+  osmd.zoom = lo;
+  osmd.render();
 }
 
 function updatePlaybackAvailability() {
@@ -1468,6 +1512,7 @@ function generate() {
   const res = buildExcerpt(getSettings());
   if (res.error) { showMsg(res.error, 'err'); return; }
   current = res.excerpt;
+  currentNumber = null; currentId = null;    // gets a number when it's first pushed
   showMsg(res.warnings.join('<br>'), 'warn');
   renderCurrent();
 }
@@ -1527,6 +1572,10 @@ const IS_TEACHER = SESSION.cls.trim().toLowerCase() === 'teacher';
 const POLL_MS = 25000;
 
 let currentStamp = null;      // student: timestamp of the excerpt on screen
+let currentNumber = null;     // excerpt number (#) of the excerpt on screen (null = not pushed yet)
+let currentId = null;         // its Id
+let latestStamp = null;       // student: timestamp of the class's newest excerpt
+let studentHistory = [];      // student: excerpts pushed to their class, newest first
 let pendingStamp = null;      // student: newer push waiting behind the banner
 let emptyText = 'Your excerpt will appear here.';
 
@@ -1574,7 +1623,7 @@ function renderStatus(data) {
     data.current.forEach(c => {
       const row = document.createElement('label');
       row.className = 'class-row';
-      const now = c.timestamp ? `${escHtml(c.keyName)} · ${c.bars} bar${c.bars === 1 ? '' : 's'} · ${fmtWhen(c.timestamp)}` : 'Nothing pushed yet';
+      const now = c.timestamp ? `${c.number ? '#' + c.number + ' · ' : ''}${escHtml(c.keyName)} · ${c.bars} bar${c.bars === 1 ? '' : 's'} · ${fmtWhen(c.timestamp)}` : 'Nothing pushed yet';
       row.innerHTML = `<input type="checkbox" ${selectedClasses.has(c.class) ? 'checked' : ''}>
         <span><span class="cname">${escHtml(c.class)}</span><br><span class="cnow">Now: ${now}</span></span>`;
       row.querySelector('input').addEventListener('change', e => {
@@ -1584,6 +1633,7 @@ function renderStatus(data) {
     });
   }
   recentExcerpts = data.recent || [];
+  $('recentHeading').textContent = recentExcerpts.length ? `Recent excerpts (${recentExcerpts.length})` : 'Recent excerpts';
   const rl = $('recentList');
   if (!recentExcerpts.length) {
     rl.innerHTML = '<span class="muted-note" style="font-size:0.8rem">Nothing pushed yet.</span>';
@@ -1593,13 +1643,34 @@ function renderStatus(data) {
   recentExcerpts.forEach((r, i) => {
     const div = document.createElement('div');
     div.className = 'recent-item';
-    div.innerHTML = `<div class="r-text"><b>${escHtml(r.keyName)}</b> · ${r.bars} bar${r.bars === 1 ? '' : 's'}
+    div.innerHTML = `<span class="r-num">${r.number ? '#' + r.number : ''}</span>
+      <div class="r-text"><b>${escHtml(r.keyName)}</b> · ${r.bars} bar${r.bars === 1 ? '' : 's'}
       <div class="r-sub">${escHtml(r.classes.join(', '))} · ${fmtWhen(r.timestamp)}</div></div>
-      <button class="btn-sm" type="button">Open</button>`;
-    div.querySelector('button').addEventListener('click', () => {
-      current = JSON.parse(JSON.stringify(r.excerpt));
-      showMsg('Opened an earlier excerpt. Pick classes and push to send it again.', 'warn');
-      renderCurrent();
+      <button class="btn-sm" type="button" data-a="open">Open</button>
+      <button class="btn-sm btn-del" type="button" data-a="del" title="Delete this excerpt">Delete</button>`;
+    div.querySelector('[data-a=open]').addEventListener('click', async e => {
+      const b = e.target; b.disabled = true; b.textContent = '…';
+      try {
+        const d = await api({ action: 'getSightReading', studentNumber: SESSION.number, id: r.id });
+        current = d.excerpt; currentNumber = d.number; currentId = d.id;
+        showMsg(`Opened excerpt #${d.number}. Pick classes and push to send it again (it keeps its number).`, 'warn');
+        renderCurrent();
+      } catch (err) {
+        showMsg('Couldn’t open that excerpt. Refresh and try again.', 'err');
+      } finally { b.disabled = false; b.textContent = 'Open'; }
+    });
+    div.querySelector('[data-a=del]').addEventListener('click', async e => {
+      const label = `#${r.number} · ${r.keyName} · ${r.bars} bar${r.bars === 1 ? '' : 's'}`;
+      if (!confirm(`Delete excerpt ${label}?\n\nIt will be removed for students too. Classes that have it now (${r.classes.join(', ')}) go back to the excerpt they had before. Other excerpts keep their numbers.`)) return;
+      const b = e.target; b.disabled = true; b.textContent = '…';
+      try {
+        renderStatus(await api({ action: 'pushSightReading', op: 'delete', id: r.id }));
+        pushMsg(`Deleted excerpt ${label}.`, 'ok');
+        if (currentId === r.id) { currentNumber = null; currentId = null; if (current) renderCurrent(); }
+      } catch (err) {
+        b.disabled = false; b.textContent = 'Delete';
+        pushMsg('Couldn’t delete. Check your connection and try again.', 'err');
+      }
     });
     rl.appendChild(div);
   });
@@ -1625,6 +1696,8 @@ async function pushExcerpt() {
   try {
     const data = await api({ action: 'pushSightReading', classes, excerpt: current });
     renderStatus(data);
+    const mine = (data.recent || []).find(r => r.id === String(current.created));
+    if (mine) { currentNumber = mine.number; currentId = mine.id; $('excerptTitle').textContent = '#' + mine.number + ' · ' + current.keyName; }
     pushMsg(`Sent to ${classes.join(', ')}.`, 'ok');
   } catch (e) {
     pushMsg(e.message === 'excerpt_too_large'
@@ -1636,13 +1709,20 @@ async function pushExcerpt() {
 }
 
 // ── Student: load + watch for new pushes ──
-async function loadStudentExcerpt() {
+// id omitted → the class's newest excerpt (and refresh the list); id → that excerpt
+async function loadStudentExcerpt(id) {
   try {
-    const data = await api({ action: 'getSightReading', studentNumber: SESSION.number });
-    $('newBanner').classList.remove('show');
-    pendingStamp = null;
+    const data = await api(id ? { action: 'getSightReading', studentNumber: SESSION.number, id }
+                              : { action: 'getSightReading', studentNumber: SESSION.number });
+    if (!id) {
+      $('newBanner').classList.remove('show');
+      pendingStamp = null;
+      latestStamp = data.timestamp || null;
+      studentHistory = data.history || [];
+    }
     if (!data.excerpt) {
-      current = null; currentStamp = null;
+      current = null; currentStamp = null; currentNumber = null; currentId = null;
+      fillHistory();
       $('excerptTitle').textContent = 'No excerpt yet';
       $('excerptMeta').textContent = 'Your teacher hasn’t sent one yet. Check back soon!';
       emptyText = 'Your teacher hasn’t sent an excerpt yet. This page will let you know when one arrives.';
@@ -1652,6 +1732,9 @@ async function loadStudentExcerpt() {
     }
     current = data.excerpt;
     currentStamp = data.timestamp;
+    currentNumber = data.number || null;
+    currentId = data.id || null;
+    fillHistory();
     await renderCurrent();
   } catch (e) {
     $('excerptTitle').textContent = 'Couldn’t load';
@@ -1659,12 +1742,26 @@ async function loadStudentExcerpt() {
   }
 }
 
+// Student picker: every excerpt pushed to their class, newest first
+function fillHistory() {
+  const sel = $('selHistory');
+  sel.innerHTML = '';
+  studentHistory.forEach((h, i) => {
+    const when = h.timestamp ? new Date(h.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    const label = `${h.number ? '#' + h.number + ' · ' : ''}${h.keyName} · ${h.bars} bar${h.bars === 1 ? '' : 's'}${when ? ' · ' + when : ''}${i === 0 ? ' (newest)' : ''}`;
+    sel.add(new Option(label, h.id, false, h.id === currentId));
+  });
+  $('historyPick').style.display = studentHistory.length > 1 ? 'flex' : 'none';
+}
+
 async function pollForNew() {
   if (document.visibilityState !== 'visible') return;
   try {
     const data = await api({ action: 'getSightReading', studentNumber: SESSION.number, timeOnly: true });
-    if (!data.timestamp || data.timestamp === currentStamp || data.timestamp === pendingStamp) return;
+    if (data.timestamp === latestStamp || (data.timestamp && data.timestamp === pendingStamp)) return;
     if (!current) { loadStudentExcerpt(); return; }     // nothing on screen: just load it
+    // newest excerpt went away (teacher deleted it) → quietly reload the list and the newest one
+    if (!data.timestamp || (latestStamp && data.timestamp < latestStamp)) { loadStudentExcerpt(); return; }
     pendingStamp = data.timestamp;
     $('newBanner').classList.add('show');
   } catch (e) { /* try again next time */ }
@@ -1709,7 +1806,8 @@ function startup() {
   $('rngSpeed').addEventListener('input', () => { updateSpeedLabel(); if (playing) stopPlayback(); });
   $('chkSmooth').addEventListener('change', () => { if (playing) stopPlayback(); });
   $('chkChords').addEventListener('change', () => { if (current) renderCurrent(); });
-  $('btnLoadNew').addEventListener('click', loadStudentExcerpt);
+  $('btnLoadNew').addEventListener('click', () => loadStudentExcerpt());
+  $('selHistory').addEventListener('change', e => loadStudentExcerpt(e.target.value));
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
