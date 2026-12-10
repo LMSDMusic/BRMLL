@@ -871,12 +871,22 @@
       return lv.length ? "&open=" + lv.join(",") : "";
     }
 
+    // Highest Staff Hero level for this student's instrument (orchestra has the
+    // Level 13 final level; band stops at 12; Percussion has 24 High/Low levels).
+    // Up Next never points past it — a logged final-level run counts as "passed".
+    function staffHeroTopLevel() {
+      const instr = String(sessionStorage.getItem('studentInstrument') || '').trim().toLowerCase();
+      if (['percussion', 'mallets', 'mallet percussion'].includes(instr)) return 24;
+      return getEnsembleForInstrument(instr) === 'orchestra' ? 13 : 12;
+    }
+    function staffHeroMaxLevel(passed) { return Math.min(passed + 1, staffHeroTopLevel()); }
+
     // Up Next URL for Staff Hero: next level after the highest passed one.
     // Includes maxLevel + bestLevel so the "Other Levels" menu is locked correctly.
     // atLevel (optional) = open a specific level instead (teacher-unlocked Up Next).
     function buildStaffHeroUrl(bestScore, allEntries, atLevel) {
       const passed   = staffHeroHighestPassed(bestScore, allEntries);
-      const maxLevel = passed + 1;   // one above highest passed
+      const maxLevel = staffHeroMaxLevel(passed);   // one above highest passed (capped at the top level)
       const level    = atLevel || maxLevel;
       if (UNLOCK_ALL) return "staffhero.html?level=" + level;   // no maxLevel → nothing locked
       return "staffhero.html?level=" + level + "&maxLevel=" + maxLevel + "&bestLevel=" + passed + openParam("staffhero.html");
@@ -959,7 +969,7 @@
     function buildStaffHeroMenuUrl(bestScore, allEntries) {
       if (UNLOCK_ALL) return "staffhero.html?menu=true";   // no maxLevel → nothing locked
       const passed = staffHeroHighestPassed(bestScore, allEntries);
-      return "staffhero.html?menu=true&maxLevel=" + (passed + 1) + "&bestLevel=" + passed + openParam("staffhero.html");
+      return "staffhero.html?menu=true&maxLevel=" + staffHeroMaxLevel(passed) + "&bestLevel=" + passed + openParam("staffhero.html");
     }
 
     // Pitch Up Next URL: goes straight to the quiz at the student's unlock frontier
@@ -1010,7 +1020,7 @@
         if (n >= 99) return buildStaffHeroMenuUrl(bestScore, allEntries);   // Ultimate Challenge → level menu
         if (UNLOCK_ALL) return "staffhero.html?level=" + n;
         const passed = staffHeroHighestPassed(bestScore, allEntries);
-        return "staffhero.html?level=" + n + "&maxLevel=" + (passed + 1) + "&bestLevel=" + passed + openParam("staffhero.html");
+        return "staffhero.html?level=" + n + "&maxLevel=" + staffHeroMaxLevel(passed) + "&bestLevel=" + passed + openParam("staffhero.html");
       }
       return filename + "?level=" + lv;
     }

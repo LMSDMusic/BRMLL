@@ -92,7 +92,7 @@ let _sessionMax     = _maxLevel;
 function isLevelOpen(lvl) { return !_sessionMax || lvl <= _sessionMax || _openLevels.has(lvl); }
 // True when this level is only playable because the teacher unlocked it — the attempt
 // is logged as Unlocked so it doesn't move the student's own progress forward.
-function isTeacherUnlockedPlay() { return !ucActive && !!_sessionMax && currentLevel > _sessionMax; }
+function isTeacherUnlockedPlay() { return (!ucActive || finalMode) && !!_sessionMax && currentLevel > _sessionMax; }
 // Roster spellings vary ("alto sax", "Horn", "percussion"…) — map to Staff Hero names
 const INSTRUMENT_ALIASES = {
   'violin':'Violin', 'viola':'Viola', 'cello':'Cello', 'violoncello':'Cello',
@@ -114,14 +114,17 @@ const _sessionInstr = normalizeInstrument(sessionStorage.getItem('studentInstrum
 // Tracks the status of the auto-submit call displayed on score cards
 let scoreSubmitStatus = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 
+let runLogged = false; // one ActivityLog row per run (reset in resetGameState)
 async function autoSubmitScore() {
   const studentNumber = sessionStorage.getItem('studentNumber');
   if (!studentNumber) return;
+  if (runLogged) return;
+  runLogged = true;
   scoreSubmitStatus = 'saving';
   const total   = notesAttempted;
   const percent = total > 0 ? Math.round((notesCorrect / total) * 100) : 0;
   const missed  = [...new Set(missedNotes)].join(',');
-  const levelVal = ucActive ? 99 : currentLevel;
+  const levelVal = ucActive ? (finalMode ? FINAL_LEVEL : 99) : currentLevel;
   const unlocked = isTeacherUnlockedPlay();
   try {
     const res = await fetch(SCRIPT_URL, {
@@ -138,6 +141,7 @@ async function autoSubmitScore() {
         missedItems:     missed,
         unlocked
       }),
+      keepalive: true,   // finish saving even if the student clicks DASHBOARD right away
       redirect: 'follow'
     });
     const data = await res.json();
@@ -824,6 +828,8 @@ const VIOLIN_LEVELS = {
        // Eb5 = low 4 on A string, Ab4 = low 4 on D string — no open-string flats on E or A strings
        rows: [['F5','G5','A5'], ['B4','C5','D5','E5'], ['D4','E4','F4','G4','A4'], ['G3','A3','B3','C4']],
        rowLabels: ['E String','A String','D String','G String'], title: 'All Strings – Eb Major' },
+  13: { final: true, title: 'Final Level – All Keys', keySig: 'D', tonic: 'D4',
+       pitches: ['D4'], staffPos: ['D4'], rows: [], rowLabels: [] }, // built per key by getFinalDef()
 };
 const VIOLA_LEVELS = {
   1: { pitches: ['D4','E4','F#4'],
@@ -881,6 +887,8 @@ const VIOLA_LEVELS = {
        // Ab4 = low 4 on D string — no Ab on the A string
        rows: [['B4','C5','D5'], ['D4','E4','F4','G4','A4'], ['G3','A3','B3','C4'], ['C3','D3','E3','F3']],
        rowLabels: ['A String','D String','G String','C String'], title: 'All Strings – Eb Major' },
+  13: { final: true, title: 'Final Level – All Keys', keySig: 'D', tonic: 'D4',
+       pitches: ['D4'], staffPos: ['D4'], rows: [], rowLabels: [] }, // built per key by getFinalDef()
 };
 // Keep LEVELS as alias for any legacy references
 const LEVELS = VIOLIN_LEVELS;
@@ -941,6 +949,8 @@ const CELLO_LEVELS = {
        // Ab3 = x4 on D string — no Ab on the A string
        rows: [['B3','C4','D4'], ['D3','E3','F3','G3','A3'], ['G2','A2','B2','C3'], ['C2','D2','E2','F2']],
        rowLabels: ['A String','D String','G String','C String'], title: 'All Strings – Eb Major' },
+  13: { final: true, title: 'Final Level – All Keys', keySig: 'D', tonic: 'D4',
+       pitches: ['D4'], staffPos: ['D4'], rows: [], rowLabels: [] }, // built per key by getFinalDef()
 };
 const BASS_LEVELS = {
   // Bass tuned E-A-D-G (low→high). Rows top→bottom: G string, D string, A string, E string.
@@ -988,10 +998,11 @@ const BASS_LEVELS = {
        tonic: 'A2', keySig: 'F',
        rows: [['G3','A3','B3','C4','D4'], ['D3','E3','F3'], ['A2','B2','C3'], ['E2','F2','G2']],
        rowLabels: ['G String', 'D String', 'A String', 'E String'], title: 'All Strings – F Major' },
-  11: { pitches: ['Eb2','F2','G2','A2','Bb2','C3','D3','Eb3','F3','G3','A3','Bb3','C4','D4'],
-       staffPos: ['E2','F2','G2','A2','B2','C3','D3','E3','F3','G3','A3','B3','C4','D4'],
+  11: { pitches: ['F2','G2','A2','Bb2','C3','D3','Eb3','F3','G3','A3','Bb3','C4','D4'],
+       staffPos: ['F2','G2','A2','B2','C3','D3','E3','F3','G3','A3','B3','C4','D4'],
        tonic: 'Bb2', keySig: 'Bb',
-       rows: [['G3','A3','B3','C4','D4'], ['D3','E3','F3'], ['A2','B2','C3'], ['E2','F2','G2']],
+       // Eb2 removed (below open E — not playable on bass)
+       rows: [['G3','A3','B3','C4','D4'], ['D3','E3','F3'], ['A2','B2','C3'], ['F2','G2']],
        rowLabels: ['G String','D String','A String','E String'], title: 'All Strings – Bb Major' },
   12: { pitches: ['F2','G2','Ab2','Bb2','C3','D3','Eb3','F3','G3','Ab3','Bb3','C4','D4'],
        staffPos: ['F2','G2','A2','B2','C3','D3','E3','F3','G3','A3','B3','C4','D4'],
@@ -999,6 +1010,8 @@ const BASS_LEVELS = {
        // Eb2 removed (below open E — not playable). Ab2 = 4 on the E string — no Ab on the A string
        rows: [['G3','A3','B3','C4','D4'], ['D3','E3','F3'], ['B2','C3'], ['F2','G2','A2']],
        rowLabels: ['G String','D String','A String','E String'], title: 'All Strings – Eb Major' },
+  13: { final: true, title: 'Final Level – All Keys', keySig: 'D', tonic: 'D4',
+       pitches: ['D4'], staffPos: ['D4'], rows: [], rowLabels: [] }, // built per key by getFinalDef()
 };
 const PIANO_LEVELS = {
   1: { pitches: ['C4','D4','E4'],
@@ -1910,7 +1923,6 @@ const UC_LEVEL = 'UC'; // sentinel key for Ultimate Challenge
 // Ultimate Challenge state
 let ucActive = false;          // true when UC mode is running
 let ucScoreCard = false;       // true when UC score card is showing
-let ucPendingKeySig = null;    // { worldX, keySig, barX, crossed } — scrolling key change marker
 let ucXOffset = 0;             // cumulative extra X offset for UC notes (grows after each key change)
 let ucStageIdx = 0;            // index into ucStages[] — controls note generation
 let ucDisplayStageIdx = 0;     // display-only stage — controls pinned key sig & answer checking
@@ -1920,6 +1932,118 @@ let ucNoteCount = 0;           // notes answered so far in UC
 let ucBeatGame = false;        // true when player hits 100,000 pts
 let ucBeatAnimT = 0;           // animation timer for beat-game screen
 const UC_TARGET = 100000;      // score goal
+let ucKeyMarkers = [];         // scrolling double bar + key sig markers: { barX, worldX, keySig, nextStageIdx, crossed, isKeyChange }
+
+// ─── FINAL LEVEL (orchestra Level 13, Dec 2026) ───────────────────────────────
+// Endless run on the Ultimate Challenge engine: every finger position from Levels 1–12
+// is on the finger chart, the key changes every 20 notes (D → G → C → A → F → Bb → Eb,
+// then random, never the same key twice in a row), and it ends at game over or 50,000
+// points ("YOU BEAT THE GAME!"). Logged as Level 13 either way.
+const FINAL_LEVEL      = 13;
+const FINAL_TARGET     = 50000;
+const FINAL_KEY_NOTES  = 20;
+const FINAL_KEY_CYCLE  = ['D','G','C','A','F','Bb','Eb'];
+let finalMode = false;         // true while the final level runs (ucActive is also true)
+const KEY_SCALES = {
+  C:  ['C','D','E','F','G','A','B'],   G:  ['G','A','B','C','D','E','F#'],
+  D:  ['D','E','F#','G','A','B','C#'], A:  ['A','B','C#','D','E','F#','G#'],
+  F:  ['F','G','A','Bb','C','D','E'],  Bb: ['Bb','C','D','Eb','F','G','A'],
+  Eb: ['Eb','F','G','Ab','Bb','C','D'],
+};
+const FLAT_KEYS = new Set(['F','Bb','Eb']);
+const LETTER_PC = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+const SHARP_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const FLAT_NAMES  = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+function nameToPc(n) { return (LETTER_PC[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? -1 : 0) + 12) % 12; }
+function pitchToMidi(p) {
+  const m = /^([A-G][#b]?)(\d+)$/.exec(p);
+  if (!m) return null;
+  return 12 * (Number(m[2]) + 1) + LETTER_PC[m[1][0]] + (m[1][1] === '#' ? 1 : m[1][1] === 'b' ? -1 : 0);
+}
+// Spells a MIDI note for a key: scale notes use the key's spelling; any other note
+// uses sharps in sharp keys (and C) and flats in flat keys.
+function spellMidi(midi, key) {
+  const pc = ((midi % 12) + 12) % 12;
+  const scaleName = KEY_SCALES[key].find(n => nameToPc(n) === pc);
+  const name = scaleName || (FLAT_KEYS.has(key) ? FLAT_NAMES : SHARP_NAMES)[pc];
+  const acc  = name[1] === '#' ? 1 : name[1] === 'b' ? -1 : 0;
+  const oct  = (midi - LETTER_PC[name[0]] - acc) / 12 - 1;
+  return name + oct;
+}
+function isFinalLevel() {
+  const d = getLevelSet()[currentLevel];
+  return !!(d && d.final);
+}
+// Open-string MIDI notes. Final-level positions are kept only within 7 half steps of
+// their string's open note (bass Level 4 labels its G2–C3 row "G String").
+const OPEN_STRINGS = {
+  Violin: { 'G String': 55, 'D String': 62, 'A String': 69, 'E String': 76 },
+  Viola:  { 'C String': 48, 'G String': 55, 'D String': 62, 'A String': 69 },
+  Cello:  { 'C String': 36, 'G String': 43, 'D String': 50, 'A String': 57 },
+  Bass:   { 'E String': 40, 'A String': 45, 'D String': 50, 'G String': 55 },  // written pitch
+};
+// Every finger position used in Levels 1–12, grouped by string (rows top → bottom).
+const _finalPosCache = {};
+function finalPositions() {
+  if (_finalPosCache[selectedInstrument]) return _finalPosCache[selectedInstrument];
+  const set = getLevelSet();
+  const ref = set[12];
+  const byString = {};
+  ref.rowLabels.forEach(l => byString[l] = new Set());
+  for (let lvl = 1; lvl <= 12; lvl++) {
+    const def = set[lvl];
+    if (!def || !def.rows) continue;
+    def.rows.forEach((row, ri) => {
+      const label = (def.rowLabels || [])[ri];
+      if (!byString[label]) return;
+      row.forEach(sp => {
+        const idx = def.staffPos ? def.staffPos.indexOf(sp) : -1;
+        const midi = pitchToMidi(idx >= 0 ? def.pitches[idx] : sp);
+        const open = (OPEN_STRINGS[selectedInstrument] || {})[label];
+        if (midi === null || (open !== undefined && (midi < open || midi > open + 7))) return;
+        byString[label].add(midi);
+      });
+    });
+  }
+  const rows = ref.rowLabels.map(l => [...byString[l]].sort((a, b) => a - b));
+  return (_finalPosCache[selectedInstrument] = { rows, rowLabels: ref.rowLabels.slice() });
+}
+// Level-def-shaped object for one key of the final level
+function getFinalDef(key) {
+  const pos  = finalPositions();
+  const all  = [...new Set(pos.rows.flat())].sort((a, b) => a - b);
+  const scalePcs = new Set(KEY_SCALES[key].map(nameToPc));
+  const pitches  = all.filter(m => scalePcs.has(((m % 12) + 12) % 12)).map(m => spellMidi(m, key));
+  const staffPos = pitches.map(p => p.replace(/[#b]/, ''));
+  return { final: true, keySig: key, pitches, staffPos, tonic: pitches[0],
+           finalRows: pos.rows, rowLabels: pos.rowLabels, title: 'Final Level' };
+}
+function finalNextKey(stageIdx, prevKey) {
+  if (stageIdx < FINAL_KEY_CYCLE.length) return FINAL_KEY_CYCLE[stageIdx];
+  const options = FINAL_KEY_CYCLE.filter(k => k !== prevKey);
+  return options[Math.floor(Math.random() * options.length)];
+}
+// Stage definition for UC / final stage i
+function ucStageDef(i) {
+  if (finalMode) return getFinalDef(ucStages[i] || ucStages[0]);
+  const levelSet = getLevelSet();
+  return levelSet[ucStages[i]] || levelSet[ucStages[0]];
+}
+// Appends the next note; every FINAL_KEY_NOTES notes it switches key and drops a
+// scrolling key-change marker just before the first note of the new key.
+function finalAppendNote() {
+  const idx = notes.length;
+  if (idx % FINAL_KEY_NOTES === 0) {
+    const nextKey = finalNextKey(ucStageIdx + 1, ucStages[ucStageIdx]);
+    ucStages.push(nextKey);
+    ucStageIdx = ucStages.length - 1;
+    ucXOffset += NOTE_SPACING;   // room for the double bar + new key signature
+    const barX = CLEF_WIDTH + 70 + idx * NOTE_SPACING + ucXOffset - NOTE_SPACING * 0.5;
+    ucKeyMarkers.push({ barX, worldX: barX + 18, keySig: nextKey, nextStageIdx: ucStageIdx,
+                        crossed: false, isKeyChange: true });
+  }
+  notes.push(generateUcNote(notes[notes.length - 1].pitch));
+}
 const UC_WINDOW_SIZE = 15;     // rolling window size
 const UC_PASS_THRESHOLD = 13;  // correct needed to advance stage (13/15)
 
@@ -1934,17 +2058,13 @@ function getUcStages() {
 
 // Get the active pitch pool for UC (combined pitches of current + all previous stages)
 function getUcPitches() {
-  const levelSet = getLevelSet();
-  const stageKey = ucStages[ucStageIdx];
-  // Use pitches from the current stage level
-  return levelSet[stageKey] ? levelSet[stageKey].pitches : levelSet[ucStages[0]].pitches;
+  return ucStageDef(ucStageIdx).pitches;
 }
 
 // Get UC level def (for display, clef, key sig etc.) — mirrors current stage
 function getUcLevelDef() {
-  const levelSet = getLevelSet();
   // Use display stage for key sig, note button labels, and answer checking
-  return levelSet[ucStages[ucDisplayStageIdx]] || levelSet[ucStages[0]];
+  return ucStageDef(ucDisplayStageIdx);
 }
 
 // Returns semitone distance between two pitches using NOTE_FREQ
@@ -1979,7 +2099,7 @@ function generateUcNote(lastPitch) {
   const pitch = pool[Math.floor(Math.random() * pool.length)];
   const idx = (notes.length);
   // Use ucStageIdx (generation stage) directly — not ucDisplayStageIdx
-  const genLevelDef = getLevelSet()[ucStages[ucStageIdx]];
+  const genLevelDef = ucStageDef(ucStageIdx);
   const spIdx = genLevelDef && genLevelDef.pitches ? genLevelDef.pitches.indexOf(pitch) : -1;
   const staffPos = (spIdx >= 0 && genLevelDef && genLevelDef.staffPos) ? genLevelDef.staffPos[spIdx] : pitch.replace(/[#b]/g, '').replace(/(\d)$/, '$1');
   return {
@@ -1994,7 +2114,8 @@ function generateUcNote(lastPitch) {
 
 function generateLevel() {
   const levelSet = getLevelSet();
-  const levelDef = levelSet[currentLevel];
+  // Final level never plays as a 25-note level, but the page builds one on load — use its D Major pool
+  const levelDef = levelSet[currentLevel] && levelSet[currentLevel].final ? getFinalDef('D') : levelSet[currentLevel];
   const pitches = levelDef.pitches;
   const tonic = levelDef.tonic;
   const notes = [];
@@ -2586,7 +2707,9 @@ function drawHUD() {
   // Note counter (below timer)
   ctx.fillStyle = '#ffe066';
   ctx.font = '7px "Press Start 2P"';
-  ctx.fillText(`NOTE ${Math.min(currentNoteIdx + 1, LEVEL_LENGTH)} / ${LEVEL_LENGTH}`, W / 2, 22);
+  ctx.fillText(finalMode
+    ? `NOTE ${currentNoteIdx + 1}  ·  GOAL ${FINAL_TARGET.toLocaleString('en-US')}`
+    : `NOTE ${Math.min(currentNoteIdx + 1, LEVEL_LENGTH)} / ${LEVEL_LENGTH}`, W / 2, 22);
 
   // Hearts
   const heartStartX = W - 20;
@@ -2886,6 +3009,7 @@ function rowXPositions(rowPitches, r, halfGap, wholeGap, rowLabel) {
 function drawNoteButtons() {
   const levelDef = getActiveLevelDef();
   if (!levelDef) return;
+  if (levelDef.final) { drawFinalNoteButtons(levelDef); return; }
 
   const isBand = isBandInstrument();
 
@@ -3033,6 +3157,78 @@ function drawNoteButtons() {
       ctx.fillText(label, cx, cy);
 
       noteBtns.push({ pitch: soundPitch, name: soundPitch[0], cx, cy, r });
+    });
+  });
+}
+
+// Final level finger chart: every position from Levels 1–12 on every string, one
+// equal step per half step (so chromatic neighbours never overlap), names spelled
+// for the key on screen (sharps in sharp keys and C, flats in flat keys).
+function drawFinalNoteButtons(def) {
+  const key = def.keySig;
+  const rows = def.finalRows, rowLabels = def.rowLabels;
+  const r = 25, U = r * 2 + 8;          // px per half step
+  const rowH = r * 2 + 12, bottomPad = 16;
+  const gridH = (rows.length - 1) * rowH + r * 2;
+  const gridTop = H - bottomPad - gridH;
+
+  // Open-string MIDI for each row (named in the row label)
+  const openMidi = rows.map((row, i) => {
+    const known = (OPEN_STRINGS[selectedInstrument] || {})[rowLabels[i]];
+    if (known !== undefined) return known;
+    const m = /^([A-G]) String$/.exec(rowLabels[i] || '');
+    const first = row[0];
+    if (!m) return first;
+    const pc = LETTER_PC[m[1]];
+    return first - (((first - pc) % 12) + 12) % 12;
+  });
+  const maxSemi = Math.max(6, ...rows.map((row, i) => row[row.length - 1] - openMidi[i]));
+  const startX = (W - maxSemi * U) / 2;
+  const topStringY = gridTop + r, bottomStringY = gridTop + r + (rows.length - 1) * rowH;
+  const NUT_PAD = 5;
+  const nutBox = { x: startX - r - NUT_PAD, y: topStringY - r - NUT_PAD,
+                   w: (r + NUT_PAD) * 2,    h: bottomStringY - topStringY + (r + NUT_PAD) * 2 };
+
+  // Strings
+  ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 1.5;
+  rows.forEach((row, ri) => {
+    const cy = gridTop + r + ri * rowH;
+    ctx.beginPath(); ctx.moveTo(nutBox.x + nutBox.w, cy); ctx.lineTo(startX + maxSemi * U + r + 6, cy); ctx.stroke();
+  });
+  // Tapes: 1st, high 2nd, 3rd finger (bass: 1st and 4th)
+  const tapeSemis = selectedInstrument === 'Bass' ? [2, 4] : [2, 4, 5];
+  ctx.strokeStyle = '#aaddff'; ctx.lineWidth = 3;
+  tapeSemis.forEach(t => {
+    ctx.beginPath();
+    ctx.moveTo(startX + t * U, topStringY - r * 0.6);
+    ctx.lineTo(startX + t * U, bottomStringY + r * 0.6);
+    ctx.stroke();
+  });
+  // Nut
+  ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 3;
+  ctx.strokeRect(nutBox.x, nutBox.y, nutBox.w, nutBox.h);
+
+  noteBtns = [];
+  rows.forEach((row, ri) => {
+    const cy = gridTop + r + ri * rowH;
+    if (rowLabels[ri]) {
+      ctx.fillStyle = '#aaddff';
+      ctx.font = '8px "Press Start 2P"';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillText(rowLabels[ri], nutBox.x - 8, cy);
+    }
+    row.forEach(midi => {
+      const cx = startX + (midi - openMidi[ri]) * U;
+      const pitch = spellMidi(midi, key);
+      const hovered = hoveredBtn === `NOTE_${pitch}`;
+      ctx.beginPath(); ctx.arc(cx + 2, cy + 2, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = hovered ? '#4466ee' : '#1a1a3a'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = '11px "Press Start 2P"';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(getPitchDisplay(pitch), cx, cy);
+      noteBtns.push({ pitch, name: pitch[0], cx, cy, r });
     });
   });
 }
@@ -3850,6 +4046,7 @@ function drawLevelSelectScreen() {
     const hovered = hoveredBtn === `LVLSEL_${lvl}`;
     const levelDef = levels[lvl];
     const keySigName = !levelDef ? '' :
+      levelDef.final ? 'All Keys' :
       levelDef.keySig === 'G'  ? 'G Major' :
       levelDef.keySig === 'A'  ? 'A Major' :
       levelDef.keySig === 'F'  ? 'F Major'  :
@@ -4027,7 +4224,45 @@ function drawTitleScreen() {
 }
 
 // ─── LEVEL PREVIEW SCREEN ────────────────────────────────────────────────────
+function drawFinalPreviewScreen() {
+  ctx.fillStyle = '#0a0a1a';
+  ctx.fillRect(0, 0, W, H);
+  for (let sy = 0; sy < H; sy += 4) { ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(0, sy, W, 2); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#44ff88';
+  ctx.font = '22px "Press Start 2P"';
+  ctx.fillText('FINAL LEVEL', W / 2, 44);
+  ctx.fillStyle = '#aaddff';
+  ctx.font = '12px "Press Start 2P"';
+  const clefName = selectedInstrument === 'Viola' ? 'ALTO CLEF' : isBassClefInstr(selectedInstrument) ? 'BASS CLEF' : 'TREBLE CLEF';
+  ctx.fillText(`${selectedInstrument.toUpperCase()}  ·  ${clefName}  ·  ALL KEYS`, W / 2, 78);
+
+  const lines = [
+    ['EVERY NOTE FROM LEVELS 1–12', '#fff'],
+    ['THE KEY CHANGES EVERY 20 NOTES', '#fff'],
+    ['D → G → C → A → F → Bb → Eb → ???', '#ffe066'],
+    ['3 HEARTS · NO REFILLS', '#fff'],
+    [`REACH ${FINAL_TARGET.toLocaleString('en-US')} POINTS TO BEAT THE GAME`, '#44ff88'],
+  ];
+  ctx.font = '10px "Press Start 2P"';
+  lines.forEach(([txt, col], i) => { ctx.fillStyle = col; ctx.fillText(txt, W / 2, 140 + i * 40); });
+
+  devLevelBtns = [];
+  const sbW = 200, sbH = 42, sbY = H - 100;
+  drawNesButton('START', W / 2 - sbW / 2, sbY, sbW, sbH, hoveredBtn === 'START', false);
+  startBtn = { x: W / 2 - sbW / 2, y: sbY, w: sbW, h: sbH };
+  const rowBtnW = 160, rowBtnH = 34, rowGap = 16;
+  const rowY = sbY + sbH + 10;
+  const olX = W / 2 - (rowBtnW * 2 + rowGap) / 2;
+  const bkX = olX + rowBtnW + rowGap;
+  drawNesButton('OTHER LEVELS', olX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'OTHER_LEVELS', false);
+  otherLevelsBtn = { x: olX, y: rowY, w: rowBtnW, h: rowBtnH };
+  drawNesButton('DASHBOARD', bkX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'PREVIEW_BACK', false);
+  previewBackBtn = { x: bkX, y: rowY, w: rowBtnW, h: rowBtnH };
+}
+
 function drawLevelPreviewScreen() {
+  if (isFinalLevel()) { drawFinalPreviewScreen(); return; }
   ctx.fillStyle = '#0a0a1a';
   ctx.fillRect(0, 0, W, H);
 
@@ -4520,7 +4755,7 @@ function drawUcScoreCard() {
   // Instrument · UC
   ctx.fillStyle = '#aaddff';
   ctx.font = '7px "Press Start 2P"';
-  ctx.fillText(selectedInstrument.toUpperCase() + '  ·  ULTIMATE CHALLENGE', W/2, cY + 96);
+  ctx.fillText(selectedInstrument.toUpperCase() + '  ·  ' + (finalMode ? 'FINAL LEVEL' : 'ULTIMATE CHALLENGE'), W/2, cY + 96);
 
   // Divider
   ctx.strokeStyle = '#333';
@@ -4619,14 +4854,23 @@ function drawBeatGameOverlay() {
     ctx.fillText(`TIME: ${formatTime(finalTime)}`, W / 2, H / 2 + 66);
   }
 
-  // "Play again" blink after 3s
+  // Save status (final level logs the winning run)
+  if (finalMode && t > 0.5) {
+    ctx.fillStyle = scoreSubmitStatus === 'saved' ? '#44ff88' : scoreSubmitStatus === 'error' ? '#ff4444' : '#aaddff';
+    ctx.font = '7px "Press Start 2P"';
+    ctx.textAlign = 'center';
+    ctx.fillText(scoreSubmitStatus === 'saving' ? 'SAVING...' : scoreSubmitStatus === 'saved' ? 'SCORE SAVED!' :
+                 scoreSubmitStatus === 'error' ? 'SAVE FAILED' : '', W / 2, H / 2 + 86);
+  }
+
+  // Prompt blink after 3s
   if (t > 3) {
     const blinkOn = Math.floor(t * 2) % 2 === 0;
     if (blinkOn) {
       ctx.fillStyle = '#fff';
       ctx.font = '7px "Press Start 2P"';
       ctx.textAlign = 'center';
-      ctx.fillText('PRESS ENTER OR CLICK TO PLAY AGAIN', W / 2, H - 30);
+      ctx.fillText(finalMode ? 'CLICK TO RETURN TO THE DASHBOARD' : 'PRESS ENTER OR CLICK TO PLAY AGAIN', W / 2, H - 30);
     }
   }
 }
@@ -4713,16 +4957,17 @@ function update(dt) {
   const targetCam = hero.x - W * 0.35;
   camera = lerp(camera, Math.max(0, targetCam), dt * 6);
 
-  // UC pending key sig crossing check
-  if (ucActive && ucPendingKeySig && !ucPendingKeySig.crossed && hero.x >= ucPendingKeySig.worldX) {
-    ucPendingKeySig.crossed = true;
-    ucDisplayStageIdx = ucPendingKeySig.nextStageIdx; // display catches up to generation
+  // UC key-change markers: crossing one switches the displayed key
+  if (ucActive) for (const mk of ucKeyMarkers) {
+    if (mk.crossed || hero.x < mk.worldX) continue;
+    mk.crossed = true;
+    ucDisplayStageIdx = mk.nextStageIdx; // display catches up to generation
     currentBackingFreqs = getBackingFreqs();
     // Fire label — KEY CHANGE or NEW RANGE depending on key sig
     floatingLabels.push({
       x: hero.x, y: hero.y - 40,
-      text: ucPendingKeySig.isKeyChange ? 'KEY CHANGE!' : 'NEW RANGE!',
-      color: ucPendingKeySig.isKeyChange ? '#44ffff' : '#ffe066',
+      text: mk.isKeyChange ? 'KEY CHANGE!' : 'NEW RANGE!',
+      color: mk.isKeyChange ? '#44ffff' : '#ffe066',
       vx: 0, vy: -60, life: 2.0,
     });
   }
@@ -4767,13 +5012,11 @@ function draw(dt) {
   drawDoubleBarLine(camera);
 
   // UC scrolling key change: double bar + new key sig
-  if (ucActive && ucPendingKeySig) {
+  if (ucActive) ucKeyMarkers = ucKeyMarkers.filter(mk => !(mk.crossed && mk.worldX - camera < -80)); // drop off-screen ones
+  if (ucActive) for (const ucPendingKeySig of ucKeyMarkers) {
     const barSx    = ucPendingKeySig.barX   - camera;
     const keySigSx = ucPendingKeySig.worldX - camera;
-    // Clear once it has scrolled fully off the left edge of the screen
-    if (keySigSx < -80) {
-      ucPendingKeySig = null; // now fully off-screen; pinned key sig takes over
-    } else if (barSx < W + 60) {
+    if (barSx < W + 60) {
       // Double bar line — two equal-weight thin lines
       ctx.save();
       ctx.strokeStyle = '#ffe066';
@@ -5042,6 +5285,10 @@ canvas.addEventListener('click', (e) => {
     return; // block other clicks while card is showing
   }
   // UC beat-game dismiss
+  if (ucBeatGame && ucBeatAnimT > 3 && gameState === 'playing' && finalMode) {
+    window.location.href = 'dashboard.html';
+    return;
+  }
   if (ucBeatGame && ucBeatAnimT > 3 && gameState === 'playing') {
     ucActive = false; ucBeatGame = false;
     score = 0; gameState = 'title';
@@ -5150,6 +5397,8 @@ canvas.addEventListener('click', (e) => {
       if (inGameMenuBtn && hitTest(pos, inGameMenuBtn)) {
         if (ucActive) {
           stopBackingTrack();
+          finalTime = elapsedTime;
+          if (notesAttempted > 0) autoSubmitScore();   // ending early still logs the score
           ucScoreCard = true;
         } else {
           stopBackingTrack();
@@ -5213,12 +5462,14 @@ function handlePitchInput(pitch) {
   // Band buttons show one circle per note name (e.g. a single "Ab" for Ab4 and Ab5),
   // so either octave counts as correct — same as Note ID.
   const sameName = (a, b) => a.replace(/\d+$/, '') === b.replace(/\d+$/, '');
-  const correct = pitch === currentNote.pitch || (isBandInstrument() && sameName(pitch, currentNote.pitch));
+  const correct = pitch === currentNote.pitch || (isBandInstrument() && sameName(pitch, currentNote.pitch)) ||
+                  (finalMode && pitchToMidi(pitch) === pitchToMidi(currentNote.pitch));
   resolveInput(correct, currentNote);
 }
 
 // Shared resolution logic
 function resolveInput(correct, currentNote) {
+  if (ucBeatGame) return;   // game already beaten — ignore further input
   const bigHit = correct && isOnBeat();
   let labelText = "";
   let labelColor = "";
@@ -5238,7 +5489,7 @@ function resolveInput(correct, currentNote) {
     ucNoteCount++;
 
     // ── UC window tracking ──────────────────────────────────────────────
-    if (ucActive) {
+    if (ucActive && !finalMode) {
       ucWindow.push(true);
       if (ucWindow.length > UC_WINDOW_SIZE) ucWindow.shift();
       // Every UC_WINDOW_SIZE notes, check if we advance
@@ -5266,26 +5517,33 @@ function resolveInput(correct, currentNote) {
           // Place the bar line just before that note
           const barX    = nextNoteWorldX - NOTE_SPACING * 0.5;
           const keySigX = barX + 18;
-          ucPendingKeySig = {
+          ucKeyMarkers.push({
             barX,
             worldX: keySigX,
             keySig: newKeySig,
             nextStageIdx,
             crossed: false,
             isKeyChange,
-          };
+          });
         }
       }
+    }
+    if (ucActive) {
       // Check beat-game condition
-      if (score >= UC_TARGET && !ucBeatGame) {
+      if (score >= (finalMode ? FINAL_TARGET : UC_TARGET) && !ucBeatGame) {
         ucBeatGame = true;
         finalTime = elapsedTime;
         stopBackingTrack();
+        autoSubmitScore();   // log the winning run
       }
       // Append next note for continuous play (unless beat game)
       if (!ucBeatGame) {
-        const lastPitch = notes[notes.length - 1].pitch;
-        notes.push(generateUcNote(lastPitch));
+        if (finalMode) {
+          finalAppendNote();
+        } else {
+          const lastPitch = notes[notes.length - 1].pitch;
+          notes.push(generateUcNote(lastPitch));
+        }
       }
     }
 
@@ -5392,6 +5650,9 @@ window.addEventListener('keydown', (e) => {
 // ─── START PLAYING ────────────────────────────────────────────────────────────
 function startPlaying() {
   devMenuOpen = false;
+  // Final level (orchestra Level 13) runs on the UC engine
+  if (isFinalLevel())  { ucActive = true;  finalMode = true; }
+  else if (finalMode)  { ucActive = false; finalMode = false; }
   gameState = 'playing';
   hoveredBtn = null;
   canvas.style.cursor = 'default';
@@ -5412,8 +5673,11 @@ function resetGameState() {
   stopBackingTrack();
   if (ucActive) {
     // UC mode: initialise stages, generate first 7 notes from stage 0
-    ucStages = getUcStages();
+    ucStages = finalMode ? [FINAL_KEY_CYCLE[0]] : getUcStages();
     ucStageIdx = 0;
+    ucKeyMarkers = [];
+    ucXOffset = 0;
+    ucScoreCard = false;
     ucDisplayStageIdx = 0;
     ucWindow = [];
     ucNoteCount = 0;
@@ -5439,6 +5703,7 @@ function resetGameState() {
   notesCorrect   = 0;
   notesAttempted = 0;
   scoreSubmitStatus = 'idle';
+  runLogged = false;
   countIn = true;
   countInBeat = 0;
   countInStartTime = 0;
