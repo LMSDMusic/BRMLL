@@ -502,15 +502,20 @@
     }
 
     // ── RENDER UP NEXT ───────────────────────────────────────
-    // unlockLevel (optional): the teacher's most recent unlocked level for this module —
+    // Staff Hero opens the teacher's newest unlocked level (if the student hasn't passed it) —
     // Up Next opens that level instead of the student's own next level.
-    function renderUpNext(module, bestScore, theme, allScoresMap, unlockLevel) {
+    function renderUpNext(module, bestScore, theme, allScoresMap) {
       const area = document.getElementById("upNextArea");
 
       if (!module) {
         area.innerHTML = "";
         return;
       }
+
+      // Staff Hero: a level the teacher unlocked (and the student hasn't passed) wins,
+      // however Staff Hero became Up Next (unlock, Today's Module, or last played)
+      const unlockLevel = module.filename === 'staffhero.html'
+        ? activeUnlockLevel('staffhero.html', allScoresMap && allScoresMap[module.moduleId]) : null;
 
       const threshold   = MASTERY_THRESHOLD[module.filename] ?? DEFAULT_THRESHOLD;
       const advanced    = bestScore && bestScore.bestPercent >= threshold;
@@ -560,12 +565,15 @@
       modules.forEach((mod, index) => {
         const theme = MODULE_THEMES[index % MODULE_THEMES.length];
         const bs    = bestScoresMap[mod.moduleId];
+        // Staff Hero: teacher-unlocked level the student hasn't passed yet (null if none)
+        const shUnlock = (mod.filename === "staffhero.html" && !IS_TEACHER)
+          ? activeUnlockLevel("staffhero.html", allScoresMap && allScoresMap[mod.moduleId]) : null;
 
         // Show next available level (same logic as Up Next), no score
         let metaHtml;
         if (bs) {
           const cardUrl    = (mod.filename === "rhythm.html") ? buildRhythmNextUrl(allScoresMap && allScoresMap[mod.moduleId])
-                           : (mod.filename === "staffhero.html") ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId])
+                           : (mod.filename === "staffhero.html") ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId], shUnlock)
                            : (mod.filename === "pitch.html") ? buildPitchUrl(bs, allScoresMap && allScoresMap[mod.moduleId])
                            : buildModuleUrl(mod.filename, bs);
           const cardLevel  = (cardUrl.match(/level=([\d.]+)/) || [])[1] || "1";
@@ -580,6 +588,7 @@
         } else {
           metaHtml = "Not Started";
         }
+        if (shUnlock) metaHtml = "Level " + staffHeroLevelName(shUnlock) + " · 🔓 Unlocked";
         if (IS_TEACHER) metaHtml = "All levels unlocked";
         if (mod.filename === SIGHT_READING_FILE) metaHtml = sightReadingMeta();
 
@@ -588,7 +597,7 @@
         card.href        = (mod.filename === "rhythm.html")
           ? buildRhythmMenuUrl(bs, allScoresMap)
           : (mod.filename === "staffhero.html")
-            ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId])   // land on Up Next level's preview, not the level menu
+            ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId], shUnlock)   // unlocked level, else the student's next level — its preview, not the level menu
             : (mod.filename === "pitch.html")
               ? buildPitchMenuUrl(bs, allScoresMap && allScoresMap[mod.moduleId])
               : buildModuleUrl(mod.filename, bs);
@@ -712,44 +721,43 @@
         // Teacher-unlocked levels for this student's class (getProgress → unlocks:
         // [{ moduleId, level, timestamp }]). Older Apps Script versions send none.
         OPEN_LEVELS = {};
-        let latestUnlock = null;
+        UNLOCKS = {};
         (data.unlocks || []).forEach(u => {
           const mod = modules.find(m => m.moduleId === u.moduleId);
           const lvl = Number(u.level);
           if (!mod || !lvl) return;
           const list = OPEN_LEVELS[mod.filename] = OPEN_LEVELS[mod.filename] || [];
           if (!list.includes(lvl)) list.push(lvl);
-          if (!latestUnlock || new Date(u.timestamp) > new Date(latestUnlock.timestamp))
-            latestUnlock = { mod, level: lvl, timestamp: u.timestamp };
+          (UNLOCKS[mod.filename] = UNLOCKS[mod.filename] || []).push({ level: lvl, timestamp: u.timestamp });
         });
         Object.values(OPEN_LEVELS).forEach(l => l.sort((a, b) => a - b));
 
-        // The newest unlocked level is Up Next until the teacher sets Today's Module
-        // again (or unlocks another level) — whichever happened last wins.
+        // Newest unlock the student still has to do (any module) — it makes that module
+        // Up Next if it's newer than Today's Module. Whatever module ends up Up Next,
+        // Staff Hero opens the unlocked level (renderUpNext → activeUnlockLevel).
+        let latestUnlock = null;
+        modules.forEach(mod => {
+          const u = activeUnlock(mod.filename, allScoresMap[mod.moduleId]);
+          if (u && (!latestUnlock || new Date(u.timestamp) > new Date(latestUnlock.timestamp)))
+            latestUnlock = { mod, level: u.level, timestamp: u.timestamp };
+        });
         const todaysTime = data.todaysModuleTime ? new Date(data.todaysModuleTime) : null;
-        let unlockWins = !!latestUnlock && !IS_TEACHER &&
+        const unlockWins = !!latestUnlock && !IS_TEACHER &&
           (!todaysTime || isNaN(todaysTime) || new Date(latestUnlock.timestamp) > todaysTime);
 
-        // A newly pushed sight-reading excerpt is Up Next when it's the newest thing
-        const srModule = modules.find(m => m.filename === SIGHT_READING_FILE);
-        const srTime   = SIGHT_READING_TIME ? new Date(SIGHT_READING_TIME) : null;
-        const srWins   = !!srModule && !IS_TEACHER && !!srTime && !isNaN(srTime) &&
-          (!todaysTime || isNaN(todaysTime) || srTime > todaysTime) &&
-          (!latestUnlock || srTime > new Date(latestUnlock.timestamp));
-        if (srWins) unlockWins = false;
+        // Sight Reading is never Up Next (Dec 2026) — students open it from its module card
+        const upNextCandidates = modules.filter(m => m.filename !== SIGHT_READING_FILE);
 
         // Up Next — hidden entirely when the teacher set Today's Module to "None"
-        const hideUpNext = !unlockWins && !srWins && String(data.todaysModule || "").trim().toLowerCase() === TODAYS_NONE;
+        const hideUpNext = !unlockWins && String(data.todaysModule || "").trim().toLowerCase() === TODAYS_NONE;
         document.getElementById("upNextLabel").style.display = hideUpNext ? "none" : "";
         document.getElementById("upNextArea").style.display  = hideUpNext ? "none" : "";
         if (hideUpNext) { renderGrid(modules, bestScoresMap, allScoresMap); return; }
-        const upNextModule = srWins ? srModule
-                           : unlockWins ? latestUnlock.mod
-                           : pickUpNext(modules, bestScoresMap, data.todaysModule || null);
+        const upNextModule = unlockWins ? latestUnlock.mod
+                           : pickUpNext(upNextCandidates, bestScoresMap, data.todaysModule || null);
         const upNextIndex  = modules.indexOf(upNextModule);
         const upNextTheme  = MODULE_THEMES[upNextIndex % MODULE_THEMES.length];
-        renderUpNext(upNextModule, bestScoresMap[upNextModule?.moduleId], upNextTheme, allScoresMap,
-                     unlockWins ? latestUnlock.level : null);
+        renderUpNext(upNextModule, bestScoresMap[upNextModule?.moduleId], upNextTheme, allScoresMap);
 
         // Module grid
         renderGrid(modules, bestScoresMap, allScoresMap);
@@ -866,6 +874,28 @@
     // Levels the teacher has unlocked for this student's class, by module filename
     // (filled in renderAll from getProgress → unlocks). e.g. { "staffhero.html": [8, 9] }
     let OPEN_LEVELS = {};
+    // Open unlocks with their times, by module filename: { "staffhero.html": [{ level, timestamp }] }
+    let UNLOCKS = {};
+
+    // Newest open unlock for a module that the student hasn't passed yet, or null.
+    // Once they pass the unlocked level, Up Next and the card go back to their own next level.
+    function activeUnlock(filename, allEntries) {
+      if (IS_TEACHER) return null;
+      const threshold = MASTERY_THRESHOLD[filename] ?? DEFAULT_THRESHOLD;
+      const passed = new Set((allEntries || [])
+        .filter(e => e.bestPercent >= threshold)
+        .map(e => Math.round(Number(e.level) * 100) / 100));
+      let best = null;
+      (UNLOCKS[filename] || []).forEach(u => {
+        if (passed.has(Math.round(u.level * 100) / 100)) return;
+        if (!best || new Date(u.timestamp) > new Date(best.timestamp)) best = u;
+      });
+      return best;
+    }
+    function activeUnlockLevel(filename, allEntries) {
+      const u = activeUnlock(filename, allEntries);
+      return u ? u.level : null;
+    }
     function openParam(filename) {
       const lv = OPEN_LEVELS[filename] || [];
       return lv.length ? "&open=" + lv.join(",") : "";
