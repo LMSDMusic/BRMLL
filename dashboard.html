@@ -190,6 +190,16 @@
 
     .module-card:active { transform: scale(0.97); }
 
+    /* Teacher locked this module for the student's class (Dec 2026) */
+    .module-card.locked {
+      cursor: default;
+      opacity: 0.55;
+      filter: grayscale(1);
+      background: #f6f7fb;
+    }
+    .module-card.locked:hover { border-color: var(--border); box-shadow: none; }
+    .module-card.locked:active { transform: none; }
+    .module-col.locked .score-card { opacity: 0.55; }
     .mod-icon {
       width: 38px;
       height: 38px;
@@ -565,6 +575,7 @@
       modules.forEach((mod, index) => {
         const theme = MODULE_THEMES[index % MODULE_THEMES.length];
         const bs    = bestScoresMap[mod.moduleId];
+        const isLocked = isModuleLocked(mod);
         // Staff Hero: teacher-unlocked level the student hasn't passed yet (null if none)
         const shUnlock = (mod.filename === "staffhero.html" && !IS_TEACHER)
           ? activeUnlockLevel("staffhero.html", allScoresMap && allScoresMap[mod.moduleId]) : null;
@@ -591,10 +602,13 @@
         if (shUnlock) metaHtml = "Level " + staffHeroLevelName(shUnlock) + " · 🔓 Unlocked";
         if (IS_TEACHER) metaHtml = "All levels unlocked";
         if (mod.filename === SIGHT_READING_FILE) metaHtml = sightReadingMeta();
+        if (isLocked) metaHtml = "🔒 Locked by your teacher";
 
-        const card = document.createElement("a");
-        card.className   = "module-card";
-        card.href        = (mod.filename === "rhythm.html")
+        // Locked: a plain (non-link) card that can't be opened
+        const card = document.createElement(isLocked ? "div" : "a");
+        card.className   = "module-card" + (isLocked ? " locked" : "");
+        if (isLocked) card.title = "Your teacher has locked this module";
+        else card.href   = (mod.filename === "rhythm.html")
           ? buildRhythmMenuUrl(bs, allScoresMap)
           : (mod.filename === "staffhero.html")
             ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId], shUnlock)   // unlocked level, else the student's next level — its preview, not the level menu
@@ -610,6 +624,7 @@
             const lbl  = levelLabel(mod.filename, e.level);
             const pct  = Math.round(e.bestPercent);
             const cls  = pct >= threshold ? 'pass' : 'fail';
+            if (isLocked) return `<li><span>${lbl}</span><span class="sl-pct ${cls}">${pct}%</span></li>`;
             const url  = completedLevelUrl(mod.filename, e.level, bs, allEntries);
             return `<li><a href="${url}" title="Play this level again"><span>${lbl}</span><span class="sl-pct ${cls}">${pct}%</span></a></li>`;
           }).join('');
@@ -625,7 +640,7 @@
 
         // Wrap module card + score card in a column container (one grid cell)
         const col = document.createElement('div');
-        col.className = 'module-col';
+        col.className = 'module-col' + (isLocked ? ' locked' : '');
         col.appendChild(card);
 
         if (scoreListHtml) {
@@ -718,12 +733,21 @@
         const modules = (data.modules || []).filter(m =>
           m.filename !== SIGHT_READING_FILE || IS_TEACHER || isOrchestra);
 
+        // Per-class module settings from the teacher's popup (Dec 2026):
+        // { moduleId: "Locked" | "Unlocked" | "Up Next" }, or null if the class
+        // hasn't been set up (then the old Today's Module behaviour applies).
+        // The Teacher login ignores them.
+        MODULE_SETTINGS = (!IS_TEACHER && data.moduleSettings && Object.keys(data.moduleSettings).length)
+          ? data.moduleSettings : null;
+
         // Teacher-unlocked levels for this student's class (getProgress → unlocks:
         // [{ moduleId, level, timestamp }]). Older Apps Script versions send none.
+        // Unlocks in a locked module are ignored.
         OPEN_LEVELS = {};
         UNLOCKS = {};
         (data.unlocks || []).forEach(u => {
           const mod = modules.find(m => m.moduleId === u.moduleId);
+          if (mod && isModuleLocked(mod)) return;
           const lvl = Number(u.level);
           if (!mod || !lvl) return;
           const list = OPEN_LEVELS[mod.filename] = OPEN_LEVELS[mod.filename] || [];
@@ -742,18 +766,29 @@
             latestUnlock = { mod, level: u.level, timestamp: u.timestamp };
         });
         const todaysTime = data.todaysModuleTime ? new Date(data.todaysModuleTime) : null;
-        const unlockWins = !!latestUnlock && !IS_TEACHER &&
+        // Class set up in the popup → its Up Next always wins (level unlocks only open levels)
+        const unlockWins = !MODULE_SETTINGS && !!latestUnlock && !IS_TEACHER &&
           (!todaysTime || isNaN(todaysTime) || new Date(latestUnlock.timestamp) > todaysTime);
 
-        // Sight Reading is never Up Next (Dec 2026) — students open it from its module card
-        const upNextCandidates = modules.filter(m => m.filename !== SIGHT_READING_FILE);
+        // Sight Reading is never Up Next (Dec 2026) — students open it from its module card.
+        // Locked modules are never Up Next either.
+        const upNextCandidates = modules.filter(m => m.filename !== SIGHT_READING_FILE && !isModuleLocked(m));
 
-        // Up Next — hidden entirely when the teacher set Today's Module to "None"
-        const hideUpNext = !unlockWins && String(data.todaysModule || "").trim().toLowerCase() === TODAYS_NONE;
+        // The popup's Up Next for this class (null = none chosen → Up Next hidden)
+        const classUpNext = MODULE_SETTINGS
+          ? upNextCandidates.find(m => normStatus(MODULE_SETTINGS[m.moduleId]) === "upnext") || null
+          : null;
+
+        // Up Next — hidden when the teacher set Today's Module to "None", when the class
+        // was set up with no Up Next module, or when every module is locked
+        const hideUpNext = MODULE_SETTINGS ? !classUpNext
+          : (!unlockWins && String(data.todaysModule || "").trim().toLowerCase() === TODAYS_NONE)
+            || !upNextCandidates.length;
         document.getElementById("upNextLabel").style.display = hideUpNext ? "none" : "";
         document.getElementById("upNextArea").style.display  = hideUpNext ? "none" : "";
         if (hideUpNext) { renderGrid(modules, bestScoresMap, allScoresMap); return; }
-        const upNextModule = unlockWins ? latestUnlock.mod
+        const upNextModule = MODULE_SETTINGS ? classUpNext
+                           : unlockWins ? latestUnlock.mod
                            : pickUpNext(upNextCandidates, bestScoresMap, data.todaysModule || null);
         const upNextIndex  = modules.indexOf(upNextModule);
         const upNextTheme  = MODULE_THEMES[upNextIndex % MODULE_THEMES.length];
@@ -792,6 +827,15 @@
 
     // Today's Module value the teacher dashboard saves for "None" (must match teacher.html)
     const TODAYS_NONE = "none";
+
+    // ── PER-CLASS MODULE SETTINGS (Dec 2026) ─────────────────
+    // Set by the teacher's Modules popup (teacher.html → ModuleSettings sheet).
+    // null = this class hasn't been set up yet.
+    let MODULE_SETTINGS = null;
+    function normStatus(s) { return String(s || "").toLowerCase().replace(/[^a-z]/g, ""); }   // "Up Next" → "upnext"
+    function isModuleLocked(mod) {
+      return !!MODULE_SETTINGS && !!mod && normStatus(MODULE_SETTINGS[mod.moduleId]) === "locked";
+    }
 
     // Builds a URL with suggested level (and mode for rhythm) from BestScores.
     // Returns a human-readable level label.
