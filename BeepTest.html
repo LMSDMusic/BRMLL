@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beep Sync Test</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --line: #334155; --text: #e2e8f0; --dim: #94a3b8;
+    --low: #a78bfa; --high: #38bdf8; --good: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; flex: 1; font-weight: 600; }
+  .tab { background: transparent; color: var(--dim); border: 1px solid var(--line); padding: 6px 14px;
+    border-radius: 6px; font-size: 14px; cursor: pointer; }
+  .tab.on { background: var(--high); color: #0f172a; border-color: var(--high); font-weight: 600; }
+  main { max-width: 760px; margin: 0 auto; padding: 12px 14px; }
+  .view { display: none; }
+  .view.on { display: block; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  label { font-size: 13px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  input[type=number], input[type=text] { width: 64px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 5px; padding: 5px; font-size: 14px; }
+  input[type=text] { width: 110px; }
+  input[type=range] { width: 110px; }
+  button.go { background: var(--good); color: #0f172a; border: 0; border-radius: 6px; padding: 8px 18px;
+    font-size: 15px; font-weight: 700; cursor: pointer; }
+  button.stop { background: var(--bad); color: #0f172a; border: 0; border-radius: 6px; padding: 8px 14px;
+    font-size: 15px; font-weight: 700; cursor: pointer; }
+  button.small { background: var(--line); color: var(--text); border: 0; border-radius: 5px; padding: 6px 10px;
+    font-size: 13px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  .note { font-size: 12px; color: var(--dim); line-height: 1.4; margin-top: 8px; }
+
+  /* Speaker */
+  #beatBox { height: 52vh; min-height: 220px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+    transition: background .06s; }
+  #beatNum { font-size: 26vh; font-weight: 800; line-height: 1; }
+  #beatLbl { font-size: 20px; color: var(--dim); margin-top: 6px; }
+
+  /* Listener */
+  .meter { display: grid; grid-template-columns: 90px 1fr 54px; gap: 8px; align-items: center; font-size: 12px; margin: 4px 0; }
+  .bar { position: relative; height: 14px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; }
+  .thr { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: .8; }
+  #tapPad { height: 120px; border: 2px dashed var(--line); border-radius: 10px; display: flex; align-items: center;
+    justify-content: center; font-size: 18px; color: var(--dim); user-select: none; touch-action: manipulation;
+    cursor: pointer; transition: background .05s; }
+  #tapPad.hit { background: #334155; }
+  #status { font-size: 14px; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--line); vertical-align: middle; margin-left: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
+  .stat { background: var(--bg); border-radius: 8px; padding: 8px; }
+  .stat .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+  .verdict { font-size: 18px; font-weight: 700; }
+  canvas { width: 100%; height: 120px; display: block; margin-top: 8px; background: var(--bg); border-radius: 8px; }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow-x: auto; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Beep Sync Test</h1>
+  <button class="tab" id="tabSpk">Speaker</button>
+  <button class="tab" id="tabLis">Listener</button>
+</header>
+
+<main>
+  <!-- ================= SPEAKER (teacher computer → projector speakers) ================= -->
+  <section class="view" id="viewSpk">
+    <div class="panel">
+      <div class="row">
+        <label>Tempo <input type="number" id="bpm" value="90" min="40" max="200"></label>
+        <label>Count-off <input type="number" id="countoff" value="4" min="1" max="8"></label>
+        <label>Beats after <input type="number" id="beats" value="24" min="4" max="128"></label>
+        <label>Volume <input type="range" id="vol" min="5" max="100" value="60"></label>
+        <button class="go" id="play">Play</button>
+        <button class="stop" id="stopSpk" disabled>Stop</button>
+      </div>
+      <div class="note">Low beep (purple) = count-off. High beep (blue) = metronome. Start the Listener pages first, then press Play.</div>
+    </div>
+    <div id="beatBox"><div id="beatNum">–</div><div id="beatLbl">Ready</div></div>
+  </section>
+
+  <!-- ================= LISTENER (student Chromebook) ================= -->
+  <section class="view" id="viewLis">
+    <div class="panel">
+      <div class="row">
+        <button class="go" id="startMic">Start listening</button>
+        <label>Device label <input type="text" id="devLabel" placeholder="e.g. back-left"></label>
+        <label>Sensitivity <input type="range" id="sens" min="3" max="30" value="8"></label>
+        <span id="status">Mic off</span><span class="dot" id="dot"></span>
+      </div>
+      <div class="meter"><span style="color:var(--low)">Count-off tone</span><div class="bar"><div class="fill" id="fill0" style="background:var(--low)"></div><div class="thr" id="thr0"></div></div><span id="db0">–</span></div>
+      <div class="meter"><span style="color:var(--high)">Metronome tone</span><div class="bar"><div class="fill" id="fill1" style="background:var(--high)"></div><div class="thr" id="thr1"></div></div><span id="db1">–</span></div>
+      <div class="note" id="micInfo"></div>
+    </div>
+
+    <div id="tapPad">Optional: tap here (or press Space) along with the beeps</div>
+
+    <div class="panel" id="resultPanel" style="margin-top:10px; display:none">
+      <div class="verdict" id="verdict"></div>
+      <div class="stats" id="stats"></div>
+      <canvas id="plot"></canvas>
+      <div class="note">Dots show how far each detected beep was from a perfectly steady pulse. The dashed lines are ±5 ms.</div>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="justify-content:space-between">
+        <strong style="font-size:14px">Runs on this device</strong>
+        <button class="small" id="copyLog">Copy results</button>
+      </div>
+      <div id="log">(none yet)</div>
+    </div>
+  </section>
+</main>
+
+<script>
+const LOW = 1500, HIGH = 2500;          // count-off / metronome tone frequencies (Hz)
+const $ = id => document.getElementById(id);
+
+/* ---------------- Mode switching ---------------- */
+function setMode(m) {
+  $('tabSpk').classList.toggle('on', m === 'speaker');
+  $('tabLis').classList.toggle('on', m === 'listener');
+  $('viewSpk').classList.toggle('on', m === 'speaker');
+  $('viewLis').classList.toggle('on', m === 'listener');
+  const u = new URL(location); u.searchParams.set('mode', m); history.replaceState(null, '', u);
+}
+$('tabSpk').onclick = () => setMode('speaker');
+$('tabLis').onclick = () => setMode('listener');
+setMode(new URLSearchParams(location.search).get('mode') === 'speaker' ? 'speaker' : 'listener');
+
+/* ================================================================
+   SPEAKER
+   ================================================================ */
+let spk = null, spkCtx = null;
+
+$('play').onclick = async () => {
+  stopSpeaker();
+  spkCtx = spkCtx || new AudioContext({ latencyHint: 'interactive' });
+  await spkCtx.resume();
+  const bpm = +$('bpm').value, co = +$('countoff').value, n = +$('beats').value;
+  const spb = 60 / bpm, t0 = spkCtx.currentTime + 1.5;
+  const master = spkCtx.createGain();
+  master.gain.value = +$('vol').value / 100;
+  master.connect(spkCtx.destination);
+  for (let i = 0; i < co + n; i++) {
+    const t = t0 + i * spb;
+    const o = spkCtx.createOscillator();
+    o.frequency.value = i < co ? LOW : HIGH;
+    const g = spkCtx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1, t + 0.002);
+    g.gain.setValueAtTime(1, t + 0.045);
+    g.gain.linearRampToValueAtTime(0, t + 0.055);
+    o.connect(g).connect(master);
+    o.start(t); o.stop(t + 0.06);
+  }
+  spk = { t0, spb, co, n, master, raf: 0 };
+  $('stopSpk').disabled = false;
+  spkFrame();
+};
+
+function spkFrame() {
+  if (!spk) return;
+  const el = spkCtx.currentTime - spk.t0;
+  const idx = Math.floor(el / spk.spb);
+  const box = $('beatBox'), num = $('beatNum'), lbl = $('beatLbl');
+  if (el < 0) { num.textContent = '…'; lbl.textContent = 'Get ready'; box.style.background = ''; }
+  else if (idx >= spk.co + spk.n) { num.textContent = '✓'; lbl.textContent = 'Done'; box.style.background = ''; stopSpeaker(true); return; }
+  else {
+    const isCo = idx < spk.co;
+    num.textContent = isCo ? (idx + 1) : ((idx - spk.co) % 4 + 1);
+    num.style.color = isCo ? 'var(--low)' : 'var(--high)';
+    lbl.textContent = isCo ? 'Count-off' : `Beat ${idx - spk.co + 1} of ${spk.n}`;
+    const fresh = el - idx * spk.spb < 0.1;
+    box.style.background = fresh ? (isCo ? '#3b2f66' : '#14425a') : '';
+  }
+  spk.raf = requestAnimationFrame(spkFrame);
+}
+
+function stopSpeaker(finished) {
+  if (spk) {
+    cancelAnimationFrame(spk.raf);
+    if (!finished) { try { spk.master.gain.value = 0; spk.master.disconnect(); } catch (e) {} }
+    spk = null;
+  }
+  $('stopSpk').disabled = true;
+  if (!finished) { $('beatNum').textContent = '–'; $('beatNum').style.color = ''; $('beatLbl').textContent = 'Ready'; $('beatBox').style.background = ''; }
+}
+$('stopSpk').onclick = () => stopSpeaker(false);
+
+/* ================================================================
+   LISTENER
+   ================================================================ */
+
+// Runs on the audio thread. Sliding Goertzel filters at the two tone
+// frequencies; a beep is a tone-band level well above the noise floor
+// that also makes up most of the total sound energy (rejects tap clicks).
+const WORKLET_SRC = `
+class BeepDetector extends AudioWorkletProcessor {
+  constructor(o) {
+    super();
+    const p = o.processorOptions;
+    this.freqs = p.freqs; this.W = p.win; this.hop = p.hop; this.sens = p.sens;
+    this.nF = this.freqs.length;
+    this.buf = new Float32Array(this.W); this.pos = 0; this.filled = 0; this.cnt = 0;
+    this.w = new Float32Array(this.W); let ws = 0, ws2 = 0;
+    for (let i = 0; i < this.W; i++) { const v = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (this.W - 1)); this.w[i] = v; ws += v; ws2 += v * v; }
+    this.wsum = ws; this.wsq = ws2;
+    this.coef = this.freqs.map(f => 2 * Math.cos(2 * Math.PI * f / sampleRate));
+    this.q1 = new Float64Array(this.nF); this.q2 = new Float64Array(this.nF);
+    this.floor = this.freqs.map(() => 0.0005);
+    this.H = 256;                       // ~170 ms of history
+    this.hT = this.freqs.map(() => new Float64Array(this.H));
+    this.hA = this.freqs.map(() => new Float32Array(this.H));
+    this.hI = this.freqs.map(() => 0);
+    this.act = this.freqs.map(() => null);
+    this.lastOn = this.freqs.map(() => -1e12);
+    this.lvl = this.freqs.map(() => 0);
+    this.lastPost = 0;
+    this.port.onmessage = e => { if (e.data.sens) this.sens = e.data.sens; };
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    const base = currentFrame;
+    for (let i = 0; i < ch.length; i++) {
+      this.buf[this.pos] = ch[i]; this.pos = (this.pos + 1) % this.W;
+      if (this.filled < this.W) { this.filled++; continue; }
+      if (++this.cnt >= this.hop) { this.cnt = 0; this.analyze(base + i + 1); }
+    }
+    if (base - this.lastPost > sampleRate * 0.05) {
+      this.lastPost = base;
+      this.port.postMessage({ type: 'level', mags: this.lvl.slice(), floors: this.floor.slice(), sens: this.sens });
+      for (let f = 0; f < this.nF; f++) this.lvl[f] = 0;
+    }
+    return true;
+  }
+  analyze(frame) {
+    const W = this.W, buf = this.buf, w = this.w, nF = this.nF, q1 = this.q1, q2 = this.q2, c = this.coef;
+    for (let f = 0; f < nF; f++) { q1[f] = 0; q2[f] = 0; }
+    let e = 0;
+    for (let k = 0; k < W; k++) {
+      const x = buf[(this.pos + k) % W] * w[k];
+      e += x * x;
+      for (let f = 0; f < nF; f++) { const q0 = c[f] * q1[f] - q2[f] + x; q2[f] = q1[f]; q1[f] = q0; }
+    }
+    const rms = Math.sqrt(e / this.wsq);
+    const tc = frame - W / 2;               // centre of analysis window (frames)
+    for (let f = 0; f < nF; f++) {
+      const pw = q1[f] * q1[f] + q2[f] * q2[f] - c[f] * q1[f] * q2[f];
+      const amp = 2 * Math.sqrt(Math.max(pw, 0)) / this.wsum;
+      const ratio = rms > 0 ? (amp / Math.SQRT2) / rms : 0;
+      if (amp > this.lvl[f]) this.lvl[f] = amp;
+      const hi = this.hI[f]; this.hT[f][hi] = tc; this.hA[f][hi] = amp; this.hI[f] = (hi + 1) % this.H;
+
+      const a = this.act[f];
+      const thr = this.floor[f] * this.sens;
+      const isTone = amp > thr && amp > 0.001 && ratio > 0.45;
+      if (!a) {
+        const sinceLast = tc - this.lastOn[f];
+        if (isTone && sinceLast > 0.12 * sampleRate) {
+          this.act[f] = { peak: amp, peakT: tc, start: tc, toneHops: 1, thr };
+        } else if (sinceLast > 0.1 * sampleRate) {
+          const k = amp > this.floor[f] ? 0.0005 : 0.01;   // rise slowly, fall quickly
+          this.floor[f] = Math.max(0.00005, this.floor[f] * (1 - k) + amp * k);
+        }
+      } else {
+        if (ratio > 0.45) {                       // ignore clicks that land mid-beep
+          if (amp > a.peak) { a.peak = amp; a.peakT = tc; }
+          if (amp > a.thr) a.toneHops++;
+        }
+        const age = tc - a.start;
+        // Finish once the beep has died away (or after 120 ms max).
+        if ((amp < a.peak * 0.3 && age > 0.02 * sampleRate) || age > 0.12 * sampleRate) {
+          const toneMs = a.toneHops * this.hop / sampleRate * 1000;
+          if (toneMs >= 20) {                     // real beeps last ~50 ms; clicks and blips don't
+            const onset = this.findOnset(f, a.peak, a.peakT);
+            this.port.postMessage({ type: 'beep', band: f, t: onset / sampleRate, peak: a.peak });
+            this.lastOn[f] = tc;
+          }
+          this.act[f] = null;
+        }
+      }
+    }
+  }
+  // Walk back from the peak to where the level first rose through 50% of peak.
+  findOnset(f, peak, peakT) {
+    const H = this.H, T = this.hT[f], A = this.hA[f], thr = peak * 0.5;
+    let i = (this.hI[f] - 1 + H) % H, n = 0;
+    while (T[i] > peakT && n < H) { i = (i - 1 + H) % H; n++; }
+    let above = i;
+    for (; n < H - 1; n++) {
+      const prev = (above - 1 + H) % H;
+      if (A[prev] < thr || T[prev] >= T[above]) {
+        if (T[prev] >= T[above]) return T[above];
+        const frac = (thr - A[prev]) / (A[above] - A[prev]);
+        return T[prev] + frac * (T[above] - T[prev]);
+      }
+      above = prev;
+    }
+    return T[above];
+  }
+}
+registerProcessor('beep-detector', BeepDetector);
+`;
+
+let L = null;   // listener state
+
+$('startMic').onclick = async () => {
+  if (L) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+    });
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' })));
+    const src = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, 'beep-detector', {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+      processorOptions: { freqs: [LOW, HIGH], win: 256, hop: 32, sens: +$('sens').value }
+    });
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node).connect(mute).connect(ctx.destination);
+    node.port.onmessage = onWorkletMsg;
+    L = { ctx, node, stream, run: null, taps: [], runs: [], endTimer: 0 };
+
+    const s = stream.getAudioTracks()[0].getSettings();
+    const flags = ['echoCancellation', 'noiseSuppression', 'autoGainControl']
+      .map(k => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()}: ${s[k] === false ? 'off ✓' : (s[k] === undefined ? 'unknown' : 'ON ⚠')}`);
+    $('micInfo').textContent = `Sample rate ${ctx.sampleRate} Hz · ` + flags.join(' · ');
+    $('startMic').disabled = true; $('startMic').textContent = 'Listening';
+    $('status').textContent = 'Waiting for beeps…';
+  } catch (err) {
+    $('status').textContent = 'Mic error: ' + err.message;
+  }
+};
+
+$('sens').oninput = () => { if (L) L.node.port.postMessage({ sens: +$('sens').value }); };
+
+function dbPct(a) { const db = 20 * Math.log10(Math.max(a, 1e-6)); return Math.min(100, Math.max(0, (db + 80) / 80 * 100)); }
+
+function onWorkletMsg(e) {
+  const d = e.data;
+  if (d.type === 'level') {
+    for (let f = 0; f < 2; f++) {
+      $('fill' + f).style.width = dbPct(d.mags[f]) + '%';
+      $('thr' + f).style.left = dbPct(Math.max(d.floors[f] * d.sens, 0.001)) + '%';
+      $('db' + f).textContent = Math.round(20 * Math.log10(Math.max(d.mags[f], 1e-6))) + ' dB';
+    }
+  } else if (d.type === 'beep') {
+    addBeep(d);
+  }
+}
+
+function addBeep(d) {
+  if (!L.run || d.t - L.run.last > 2.5) {
+    if (L.run) finishRun();
+    L.run = { beeps: [], last: d.t };
+  }
+  L.run.beeps.push(d); L.run.last = d.t;
+  const dot = $('dot');
+  dot.style.background = d.band === 0 ? 'var(--low)' : 'var(--high)';
+  setTimeout(() => dot.style.background = '', 90);
+  $('status').textContent = `Hearing beeps… ${L.run.beeps.length}`;
+  clearTimeout(L.endTimer);
+  L.endTimer = setTimeout(finishRun, 2200);
+}
+
+/* ---- Taps (mapped onto the audio clock) ---- */
+function perfToCtx(perfMs) {
+  const ts = L.ctx.getOutputTimestamp();
+  return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+}
+function recordTap(e) {
+  if (!L) return;
+  L.taps.push(perfToCtx(e.timeStamp));
+  if (L.taps.length > 2000) L.taps.splice(0, 1000);
+  const p = $('tapPad'); p.classList.add('hit'); setTimeout(() => p.classList.remove('hit'), 70);
+}
+$('tapPad').addEventListener('pointerdown', e => { e.preventDefault(); recordTap(e); });
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !e.repeat && $('viewLis').classList.contains('on') && document.activeElement.tagName !== 'INPUT') {
+    e.preventDefault(); recordTap(e);
+  }
+});
+
+/* ---- Analysis ---- */
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, a.length - 1)); };
+function linfit(x, y) {
+  const n = x.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sx += x[i]; sy += y[i]; sxx += x[i] * x[i]; sxy += x[i] * y[i]; }
+  const b = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  return { a: (sy - b * sx) / n, b };
+}
+
+function finishRun() {
+  clearTimeout(L.endTimer);
+  const run = L.run; L.run = null;
+  if (!run) return;
+  const B = run.beeps;
+  if (B.length < 4) { $('status').textContent = `Ignored ${B.length} stray beep(s). Waiting…`; return; }
+
+  const ts = B.map(b => b.t);
+  const iois = []; for (let i = 1; i < ts.length; i++) iois.push(ts[i] - ts[i - 1]);
+  let fit = { a: ts[0], b: median(iois) };
+  let idx;
+  for (let k = 0; k < 3; k++) {
+    idx = ts.map(t => Math.round((t - fit.a) / fit.b));
+    fit = linfit(idx, ts);
+  }
+  // one detection per beat index (drop extras with larger error)
+  const best = new Map();
+  B.forEach((b, i) => {
+    const r = ts[i] - (fit.a + fit.b * idx[i]);
+    const cur = best.get(idx[i]);
+    if (!cur || Math.abs(r) < Math.abs(cur.r)) best.set(idx[i], { i, r, band: b.band });
+  });
+  const keep = [...best.entries()].sort((x, y) => x[0] - y[0]);
+  fit = linfit(keep.map(k => k[0]), keep.map(k => ts[k[1].i]));
+  const pts = keep.map(([j, o]) => ({ j, band: o.band, r: (ts[o.i] - (fit.a + fit.b * j)) * 1000 }));
+  const res = pts.map(p => p.r);
+  const j0 = keep[0][0], j1 = keep[keep.length - 1][0];
+  const expected = j1 - j0 + 1, missed = expected - keep.length, extra = B.length - keep.length;
+  const sdMs = sd(res), worst = Math.max(...res.map(Math.abs));
+  const bpm = 60 / fit.b;
+  const coCount = pts.filter(p => p.band === 0).length;
+
+  // taps within the run
+  const gStart = fit.a + fit.b * (j0 - 0.5), gEnd = fit.a + fit.b * (j1 + 0.5);
+  const offs = L.taps.filter(t => t >= gStart && t <= gEnd)
+    .map(t => { const j = Math.round((t - fit.a) / fit.b); return (t - (fit.a + fit.b * j)) * 1000; });
+
+  let verdict, color;
+  if (missed === 0 && extra === 0 && sdMs <= 3) { verdict = 'Excellent: timing is rock solid at this seat'; color = 'var(--good)'; }
+  else if (missed <= 1 && sdMs <= 6) { verdict = 'Good: usable for scoring'; color = 'var(--good)'; }
+  else if (sdMs <= 12 && missed <= 3) { verdict = 'Marginal: try more volume or sensitivity'; color = 'var(--warn)'; }
+  else { verdict = 'Unreliable at this seat'; color = 'var(--bad)'; }
+
+  $('resultPanel').style.display = '';
+  $('verdict').textContent = verdict; $('verdict').style.color = color;
+  const stat = (k, v) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+  $('stats').innerHTML =
+    stat('Beeps heard', `${keep.length} / ${expected}`) +
+    stat('Timing spread', `±${sdMs.toFixed(1)} ms`) +
+    stat('Worst beep', `${worst.toFixed(1)} ms`) +
+    stat('Measured tempo', bpm.toFixed(2)) +
+    stat('False triggers', extra) +
+    (offs.length >= 3
+      ? stat('Your taps', `${offs.length}`) + stat('Avg tap offset', `${mean(offs) >= 0 ? '+' : ''}${mean(offs).toFixed(0)} ms`) + stat('Tap spread', `±${sd(offs).toFixed(0)} ms`)
+      : '');
+  drawPlot(pts);
+
+  const label = $('devLabel').value.trim() || '-';
+  L.runs.push([label, new Date().toLocaleTimeString(), bpm.toFixed(1), keep.length, expected, extra, coCount,
+    sdMs.toFixed(2), worst.toFixed(2), offs.length, offs.length ? mean(offs).toFixed(1) : '', offs.length > 1 ? sd(offs).toFixed(1) : '']);
+  renderLog();
+  $('status').textContent = 'Run finished. Waiting for next…';
+}
+
+function drawPlot(pts) {
+  const cv = $('plot'), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const lim = Math.max(10, ...pts.map(p => Math.abs(p.r))) * 1.15;
+  const y = r => H / 2 - (r / lim) * (H / 2 - 8);
+  const j0 = pts[0].j, j1 = pts[pts.length - 1].j;
+  const x = j => 24 + (j1 === j0 ? 0 : (j - j0) / (j1 - j0)) * (W - 40);
+  g.strokeStyle = '#334155'; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  g.setLineDash([4, 4]); g.strokeStyle = '#475569';
+  [5, -5].forEach(v => { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); });
+  g.setLineDash([]);
+  g.fillStyle = '#94a3b8'; g.font = '10px system-ui';
+  g.fillText(`+${lim.toFixed(0)}ms`, 2, 10); g.fillText(`-${lim.toFixed(0)}ms`, 2, H - 2);
+  pts.forEach(p => { g.fillStyle = p.band === 0 ? '#a78bfa' : '#38bdf8'; g.beginPath(); g.arc(x(p.j), y(p.r), 4, 0, 7); g.fill(); });
+}
+
+const LOG_HEAD = ['label', 'time', 'bpm', 'heard', 'expected', 'false', 'countoff', 'sd_ms', 'worst_ms', 'taps', 'tap_avg_ms', 'tap_sd_ms'];
+function renderLog() {
+  $('log').textContent = [LOG_HEAD, ...L.runs].map(r => r.join('\t')).join('\n');
+}
+$('copyLog').onclick = async () => {
+  if (!L || !L.runs.length) return;
+  try { await navigator.clipboard.writeText($('log').textContent); $('copyLog').textContent = 'Copied ✓'; }
+  catch (e) { $('copyLog').textContent = 'Copy failed'; }
+  setTimeout(() => $('copyLog').textContent = 'Copy results', 1500);
+};
+</script>
+</body>
+</html>
