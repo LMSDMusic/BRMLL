@@ -450,15 +450,26 @@
     // every level unlocked in every module (same path as the dev unlock).
     const IS_TEACHER = String(studentClass || "").trim().toLowerCase() === "teacher";
 
-    const UNLOCK_ALL = sessionStorage.getItem("devUnlockAll") === "true" || IS_TEACHER;
+    // ── GUEST MODE (Dec 2026) ────────────────────────────────
+    // "Log in as a guest" on index.html. Guests see only Staff Hero, Rhythm Tap and
+    // Note ID, no Up Next, every level unlocked, and nothing is fetched or logged.
+    const IS_GUEST = sessionStorage.getItem("brmllGuest") === "true";
+    const GUEST_MODULES = [
+      { moduleId: "staff_hero", title: "Staff Hero", filename: "staffhero.html" },
+      { moduleId: "rhythm_tap", title: "Rhythm Tap", filename: "rhythm.html"    },
+      { moduleId: "note_id",    title: "Note ID",    filename: "pitch.html"     },
+    ];
+
+    const UNLOCK_ALL = sessionStorage.getItem("devUnlockAll") === "true" || IS_TEACHER || IS_GUEST;
 
     // ── GREETING ─────────────────────────────────────────────
     document.getElementById("greetingName").textContent = "Hello, " + firstName;
 
     const metaParts = [];
     if (grade)        metaParts.push("Grade " + grade);
-    if (studentClass && !IS_TEACHER) metaParts.push("Class " + studentClass);
-    if (IS_TEACHER)   metaParts.push("Teacher");
+    if (studentClass && !IS_TEACHER && !IS_GUEST) metaParts.push("Class " + studentClass);
+    if (IS_GUEST)     metaParts.push("Guest · All levels unlocked · Scores are not saved");
+    else if (IS_TEACHER) metaParts.push("Teacher");
     else if (UNLOCK_ALL) metaParts.push("🔓 All levels unlocked (dev)");
     document.getElementById("greetingMeta").textContent = metaParts.join(" · ");
 
@@ -600,7 +611,7 @@
           metaHtml = "Not Started";
         }
         if (shUnlock) metaHtml = "Level " + staffHeroLevelName(shUnlock) + " · 🔓 Unlocked";
-        if (IS_TEACHER) metaHtml = "All levels unlocked";
+        if (IS_TEACHER || IS_GUEST) metaHtml = "All levels unlocked";
         if (mod.filename === SIGHT_READING_FILE) metaHtml = sightReadingMeta();
         if (isLocked) metaHtml = "🔒 Locked by your teacher";
 
@@ -608,7 +619,9 @@
         const card = document.createElement(isLocked ? "div" : "a");
         card.className   = "module-card" + (isLocked ? " locked" : "");
         if (isLocked) card.title = "Your teacher has locked this module";
-        else card.href   = (mod.filename === "rhythm.html")
+        else card.href   = (IS_GUEST && mod.filename === "staffhero.html")
+          ? "staffhero.html"   // guest: Staff Hero's instrument menu
+          : (mod.filename === "rhythm.html")
           ? buildRhythmMenuUrl(bs, allScoresMap)
           : (mod.filename === "staffhero.html")
             ? buildStaffHeroUrl(bs, allScoresMap && allScoresMap[mod.moduleId], shUnlock)   // unlocked level, else the student's next level — its preview, not the level menu
@@ -684,6 +697,13 @@
 
     // ── MAIN: FETCH AND RENDER ───────────────────────────────
     async function loadDashboard() {
+      // Guest: no server call, no Up Next — just the three guest modules
+      if (IS_GUEST) {
+        document.getElementById("upNextLabel").style.display = "none";
+        document.getElementById("upNextArea").style.display  = "none";
+        renderGrid(GUEST_MODULES, {}, {});
+        return;
+      }
       showSkeletons();
 
       try {

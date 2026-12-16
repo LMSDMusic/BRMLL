@@ -348,6 +348,7 @@
         <div class="spinner"></div>
       </button>
       <p id="loginStatus" role="status" aria-live="polite" style="display:none;text-align:center;margin-top:10px;font-size:0.85rem;color:var(--text-muted);"></p>
+      <button class="btn-outline" id="guestBtn" type="button" style="margin-top:12px;">Log in as a guest</button>
       </div>
       <p id="notYouRow" style="display:none;text-align:center;margin-top:12px;font-size:0.82rem;color:#6b7aa0;">
         Signing in as <strong id="notYouName"></strong> &nbsp;·&nbsp;
@@ -602,6 +603,23 @@
     }
 
     loginBtn.addEventListener("click", handleLogin);
+
+    // ── Guest mode (Dec 2026) ───────────────────────────────────
+    // No number or passcode, no server call, nothing saved to localStorage.
+    // Modules check sessionStorage "brmllGuest" and never log guest activity.
+    function startGuestSession() {
+      cancelFastSignin();
+      sessionStorage.clear();
+      sessionStorage.setItem("brmllGuest",        "true");
+      sessionStorage.setItem("studentNumber",     "guest");
+      sessionStorage.setItem("studentFirstName",  "Guest");
+      sessionStorage.setItem("studentLastName",   "");
+      sessionStorage.setItem("studentGrade",      "");
+      sessionStorage.setItem("studentClass",      "Guest");
+      sessionStorage.setItem("studentInstrument", "Violin");
+      window.location.href = "dashboard.html";
+    }
+    document.getElementById("guestBtn").addEventListener("click", startGuestSession);
 
     // ── "Not you?" handler ──────────────────────────────────────
     document.getElementById('notYouLink').addEventListener('click', e => {

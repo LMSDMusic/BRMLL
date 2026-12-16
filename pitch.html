@@ -314,6 +314,8 @@ const SCRIPT_URL  = 'https://script.google.com/macros/s/AKfycbx_REo7dnRZo3fny_xv
 // Redirect to login if no session
 const _urlParams     = new URLSearchParams(window.location.search);
 const _teacherMode   = _urlParams.get('teacher') === 'true';
+// Guest mode (Dec 2026): picks an instrument first, every level open, nothing logged
+const _isGuest       = sessionStorage.getItem('brmllGuest') === 'true';
 
 // Bypass session check for teacher display mode
 const _sessionNumber = sessionStorage.getItem('studentNumber');
@@ -321,7 +323,7 @@ if (!_sessionNumber && !_teacherMode) { window.location.href = 'index.html'; thr
 
 const _urlLevel   = parseFloat(_urlParams.get('level')) || null;
 const _urlMenu    = _urlParams.get('menu') === 'true';
-const _maxLevel   = parseFloat(_urlParams.get('maxLevel')) || null;
+const _maxLevel   = _isGuest ? null : (parseFloat(_urlParams.get('maxLevel')) || null);
 const _bestLevel  = parseFloat(_urlParams.get('bestLevel')) || 0;
 
 
@@ -4933,7 +4935,7 @@ function missedNoteName(r) {
 }
 
 async function autoSubmitScore() {
-  if (_teacherMode) return; // never log teacher/class sessions
+  if (_teacherMode || _isGuest) return; // never log teacher/class sessions or guests
   const studentNumber = sessionStorage.getItem('studentNumber');
   if (!studentNumber) return;
 
@@ -5274,9 +5276,58 @@ function renderLevelMenu() {
           <div style="font-family:'DM Serif Display',serif;font-size:1.4rem;color:#1a1f36;letter-spacing:-0.02em;">Note ID</div>
           <div style="font-size:0.8rem;color:#6b7280;margin-top:2px;">${instr.title} · Choose a level</div>
         </div>
-        <a href="dashboard.html" style="font-size:0.78rem;color:#3b6ef8;font-weight:600;text-decoration:none;">← Dashboard</a>
+        ${_isGuest ? `<a href="#" onclick="renderInstrumentMenu();return false;" style="font-size:0.78rem;color:#3b6ef8;font-weight:600;text-decoration:none;">← Instruments</a>` : `<a href="dashboard.html" style="font-size:0.78rem;color:#3b6ef8;font-weight:600;text-decoration:none;">← Dashboard</a>`}
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;">${cards}</div>
+    </div>`;
+}
+
+// ── GUEST INSTRUMENT MENU (Dec 2026) ─────────────────────────────────────────
+// Guests land here from the dashboard. Only instruments with at least one built
+// quiz are listed (Percussion = combined High + Low mallets, like the roster).
+const GUEST_INSTRUMENT_IDS = {
+  'Orchestra': ['violin', 'viola', 'cello', 'bass'],
+  'Band':      ['flute', 'clarinet', 'alto-sax', 'french-horn', 'trumpet', 'trombone', 'baritone', 'tuba', 'percussion'],
+};
+function guestPickInstrument(id) {
+  const instr = INSTRUMENTS.find(i => i.id === id);
+  if (!instr) return;
+  sessionStorage.setItem('studentInstrument', instr.title);
+  renderLevelMenu();
+}
+function renderInstrumentMenu() {
+  const current = getStudentInstrument().id;
+  const groups = Object.entries(GUEST_INSTRUMENT_IDS).map(([group, ids]) => {
+    const btns = ids.map(id => INSTRUMENTS.find(i => i.id === id))
+      .filter(instr => instr && levelSequenceFor(instr).some(e => getLevelQuiz(e, instr)))
+      .map(instr => `
+        <div onclick="guestPickInstrument('${instr.id}')"
+          style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;
+                 border:1.5px solid ${instr.id === current ? '#3b6ef8' : '#dde3f0'};border-radius:12px;
+                 cursor:pointer;transition:border-color 0.15s;-webkit-tap-highlight-color:transparent;"
+          onmouseenter="this.style.borderColor='#3b6ef8'"
+          onmouseleave="this.style.borderColor='${instr.id === current ? '#3b6ef8' : '#dde3f0'}'">
+          <div style="width:38px;height:38px;border-radius:10px;background:#e8effe;display:flex;
+                      align-items:center;justify-content:center;flex-shrink:0;font-size:1.2rem;">${instr.icon}</div>
+          <div style="font-weight:600;font-size:0.9rem;color:#1a1f36;">${instr.title}</div>
+        </div>`).join('');
+    if (!btns) return '';
+    return `
+      <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
+                  color:#6b7280;margin:16px 0 8px;">${group}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;">${btns}</div>`;
+  }).join('');
+
+  document.getElementById('app').innerHTML = `
+    <div style="font-family:DM Sans,sans-serif;padding:20px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+        <div>
+          <div style="font-family:'DM Serif Display',serif;font-size:1.4rem;color:#1a1f36;letter-spacing:-0.02em;">Note ID</div>
+          <div style="font-size:0.8rem;color:#6b7280;margin-top:2px;">Choose your instrument</div>
+        </div>
+        <a href="dashboard.html" style="font-size:0.78rem;color:#3b6ef8;font-weight:600;text-decoration:none;">← Dashboard</a>
+      </div>
+      ${groups}
     </div>`;
 }
 
@@ -5431,6 +5482,12 @@ async function initPitchTeacherMode() {
 // ── INIT ─────────────────────────────────────────────────────────
 function initApp() {
   if (_teacherMode) { initPitchTeacherMode(); return; }
+  // Guest: straight to a quiz only when the URL names one (e.g. Next Quiz), else instrument menu
+  if (_isGuest) {
+    if (_urlLevel && !_urlMenu) launchLevel(_urlLevel);
+    else renderInstrumentMenu();
+    return;
+  }
   if (_urlLevel && !_urlMenu) {
     launchLevel(_urlLevel);
     return;

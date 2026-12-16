@@ -924,6 +924,8 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx_REo7dnRZo3fny_xv3
 // Read URL params first so teacher mode can bypass the session check
 const _urlParams    = new URLSearchParams(window.location.search);
 const _teacherMode  = _urlParams.get('teacher') === 'true';
+// Guest mode (Dec 2026): every level and speed open, nothing logged
+const _isGuest      = sessionStorage.getItem('brmllGuest') === 'true';
 
 // Redirect to login if no session (teacher mode skips this)
 const _sessionNumber = sessionStorage.getItem('studentNumber');
@@ -931,9 +933,9 @@ if (!_sessionNumber && !_teacherMode) { window.location.href = 'index.html'; thr
 const _urlLevel  = parseInt(_urlParams.get('level'))   || null;
 const _urlMode   = _urlParams.get('mode')              || null;
 const _urlMenu   = _urlParams.get('menu') === 'true';
-const _maxLevel  = parseFloat(_urlParams.get('maxLevel')) || null;
-const _bestLevel   = parseFloat(_urlParams.get('bestLevel'))   || 0;
-const _bestPercent = parseFloat(_urlParams.get('bestPercent')) || 0;
+const _maxLevel  = _isGuest ? null : (parseFloat(_urlParams.get('maxLevel')) || null);
+const _bestLevel   = _isGuest ? 99  : (parseFloat(_urlParams.get('bestLevel'))   || 0);
+const _bestPercent = _isGuest ? 100 : (parseFloat(_urlParams.get('bestPercent')) || 0);
 
 // Tracks the current sub-level mode (trainer / moderate / fast)
 let currentMode = 'moderate';
@@ -1054,7 +1056,7 @@ function initApp() {
 //   Fast     → level + 0.3  (e.g. Level 3 Fast     = 3.3)
 // This lets MAXIFS in BestScores correctly rank levels numerically.
 async function autoSubmitScore() {
-  if (_teacherMode) return; // never log teacher/class play-throughs
+  if (_teacherMode || _isGuest) return; // never log teacher/class play-throughs or guests
   const studentNumber = sessionStorage.getItem('studentNumber');
   if (!studentNumber) return;
 
@@ -1148,7 +1150,7 @@ function logRound(score, missed, extras) {
 // Sends one row per completed level to the Rhythm Tap sheet. Fire-and-forget:
 // a failure here never affects the main score save.
 function submitRhythmTaps(studentNumber, avg) {
-  if (!roundLogs.length) return;
+  if (_isGuest || !roundLogs.length) return;
   const allErrs = roundLogs.flatMap(r => r.errs);
   const mean = allErrs.length ? allErrs.reduce((a,b) => a+b, 0) / allErrs.length : 0;
   const sd   = allErrs.length > 1

@@ -78,10 +78,13 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx_REo7dnRZo3fny_xv3
 const _sessionNumber = sessionStorage.getItem('studentNumber');
 if (!_sessionNumber) { window.location.href = 'index.html'; throw new Error('No session'); }
 
+// Guest mode (Dec 2026): starts on the instrument menu, every level open, nothing logged
+const _isGuest      = sessionStorage.getItem('brmllGuest') === 'true';
+
 const _urlParams    = new URLSearchParams(window.location.search);
 const _urlLevel     = parseInt(_urlParams.get('level')) || 1;
 const _urlMenu      = _urlParams.get('menu') === 'true';
-const _maxLevel     = parseInt(_urlParams.get('maxLevel')) || null;
+const _maxLevel     = _isGuest ? null : (parseInt(_urlParams.get('maxLevel')) || null);
 const _bestLevel    = parseInt(_urlParams.get('bestLevel')) || 0;
 // Teacher-unlocked levels for this student's class, e.g. &open=8,9 (sent by dashboard.html).
 // These open in the level menu even though they're past the student's own maxLevel.
@@ -116,6 +119,7 @@ let scoreSubmitStatus = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 
 let runLogged = false; // one ActivityLog row per run (reset in resetGameState)
 async function autoSubmitScore() {
+  if (_isGuest) return;   // never log guest activity
   const studentNumber = sessionStorage.getItem('studentNumber');
   if (!studentNumber) return;
   if (runLogged) return;
@@ -2162,7 +2166,7 @@ function generateLevel() {
 
 // ─── SCREEN STATE ─────────────────────────────────────────────────────────────
 // 'title' | 'levelPreview' | 'playing'
-let gameState = _urlMenu ? 'levelSelect' : 'levelPreview';
+let gameState = _isGuest ? 'title' : _urlMenu ? 'levelSelect' : 'levelPreview';
 let currentLevel = _urlLevel;
 let selectedInstrument = _sessionInstr;
 // Clamp currentLevel to valid range for this instrument (set after level defs load)
@@ -4221,7 +4225,16 @@ function drawTitleScreen() {
   const gearX = W - gearW - 12, gearY = 8;
   drawNesButton('SETUP', gearX, gearY, gearW, gearH, false, false);
   settingsBtn = { x: gearX, y: gearY, w: gearW, h: gearH };
+
+  // Guest: back to the dashboard (students reach this screen only from in-game)
+  titleDashBtn = null;
+  if (_isGuest) {
+    const dbW = 110, dbH = 28, dbX = 12, dbY = 8;
+    drawNesButton('DASHBOARD', dbX, dbY, dbW, dbH, hoveredBtn === 'TITLE_DASH', false);
+    titleDashBtn = { x: dbX, y: dbY, w: dbW, h: dbH };
+  }
 }
+let titleDashBtn = null;   // guest-only DASHBOARD button on the instrument menu
 
 // ─── LEVEL PREVIEW SCREEN ────────────────────────────────────────────────────
 function drawFinalPreviewScreen() {
@@ -4257,7 +4270,7 @@ function drawFinalPreviewScreen() {
   const bkX = olX + rowBtnW + rowGap;
   drawNesButton('OTHER LEVELS', olX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'OTHER_LEVELS', false);
   otherLevelsBtn = { x: olX, y: rowY, w: rowBtnW, h: rowBtnH };
-  drawNesButton('DASHBOARD', bkX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'PREVIEW_BACK', false);
+  drawNesButton(_isGuest ? 'INSTRUMENTS' : 'DASHBOARD', bkX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'PREVIEW_BACK', false);
   previewBackBtn = { x: bkX, y: rowY, w: rowBtnW, h: rowBtnH };
 }
 
@@ -4647,7 +4660,7 @@ function drawLevelPreviewScreen() {
   const bkX = olX + rowBtnW + rowGap;
   drawNesButton('OTHER LEVELS', olX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'OTHER_LEVELS', false);
   otherLevelsBtn = { x: olX, y: rowY, w: rowBtnW, h: rowBtnH };
-  drawNesButton('DASHBOARD', bkX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'PREVIEW_BACK', false);
+  drawNesButton(_isGuest ? 'INSTRUMENTS' : 'DASHBOARD', bkX, rowY, rowBtnW, rowBtnH, hoveredBtn === 'PREVIEW_BACK', false);
   previewBackBtn = { x: bkX, y: rowY, w: rowBtnW, h: rowBtnH };
 
 
@@ -5224,6 +5237,7 @@ canvas.addEventListener('mousemove', (e) => {
   hoveredBtn = null;
   if (gameState === 'title') {
     if (settingsBtn && hitTest(pos, settingsBtn)) { hoveredBtn = 'SETTINGS'; }
+    if (titleDashBtn && hitTest(pos, titleDashBtn)) { hoveredBtn = 'TITLE_DASH'; }
     for (const btn of instrBtns) {
       if (hitTest(pos, btn)) { hoveredBtn = btn.label; break; }
     }
@@ -5298,6 +5312,7 @@ canvas.addEventListener('click', (e) => {
   if (gameState === 'title') {
     ucActive = false; // reset UC on return to title
     if (settingsBtn && hitTest(pos, settingsBtn)) { openSettings(); return; }
+    if (titleDashBtn && hitTest(pos, titleDashBtn)) { window.location.href = 'dashboard.html'; return; }
     for (const btn of instrBtns) {
       if (hitTest(pos, btn)) {
         if (['Violin','Viola','Cello','Bass','Flute','Clarinet','Trumpet','Baritone','Alto Sax','Trombone','Mallet Perc','Piano'].includes(btn.label)) {
@@ -5365,6 +5380,7 @@ canvas.addEventListener('click', (e) => {
       hoveredBtn = null;
     }
     if (previewBackBtn && hitTest(pos, previewBackBtn)) {
+      if (_isGuest) { gameState = 'title'; hoveredBtn = null; return; }   // guest → instrument menu
       window.location.href = 'dashboard.html';
     }
   } else if (gameState === 'playing') {

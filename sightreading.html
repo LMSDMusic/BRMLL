@@ -1577,6 +1577,8 @@ function init() {
 //  SESSION, TEACHER PUSH PANEL, STUDENT VIEW
 // ════════════════════════════════════════════════════════════════
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx_REo7dnRZo3fny_xv3uyhCUlImo4-4RM3x8W9Nu0JQHvBNv3HYRlzquLzm-PVCxzg/exec';
+// Guests (Dec 2026) don't have Sight Reading — send them back to the dashboard
+if (sessionStorage.getItem('brmllGuest') === 'true') { window.location.href = 'dashboard.html'; throw new Error('Guest'); }
 const SESSION = {
   number:     sessionStorage.getItem('studentNumber'),
   cls:        sessionStorage.getItem('studentClass') || '',
