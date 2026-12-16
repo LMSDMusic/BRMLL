@@ -421,9 +421,20 @@
 
     // Icon + color assigned by index so no sheet changes needed.
     // Add more entries here as you add more modules.
+    // Metronome icon for Rhythm Tap — a small version of the metronome on rhythm.html's game screen
+    // (inline SVG, so it looks the same on every device; there's no metronome emoji)
+    const METRONOME_ICON =
+      '<svg viewBox="0 0 40 46" width="25" height="29" aria-hidden="true" style="display:block">' +
+        '<path d="M14 3 H26 L35 41 H5 Z" fill="#1a1f36" stroke="#1a1f36" stroke-width="2.5" stroke-linejoin="round"/>' +
+        '<path d="M16.5 7 H23.5 L30 35 H10 Z" fill="#e1f5ee"/>' +
+        '<line x1="20" y1="35" x2="29" y2="7" stroke="#3b4b6b" stroke-width="2.6" stroke-linecap="round"/>' +
+        '<rect x="22.6" y="14" width="7.5" height="5.5" rx="1.5" fill="#3b6ef8" transform="rotate(18 26.3 16.8)"/>' +
+        '<rect x="3" y="40" width="34" height="5" rx="2" fill="#1a1f36"/>' +
+      '</svg>';
+
     const MODULE_THEMES = [
       { emoji: "♜",  color: "theme-blue"   },  // Staff Hero  → chess rook
-      { emoji: "🥁", color: "theme-teal"   },  // Rhythm Tap  → drums
+      { emoji: METRONOME_ICON, color: "theme-teal" },  // Rhythm Tap → metronome (same drawing as rhythm.html)
       { emoji: "🎵", color: "theme-purple" },  // Note ID     → eighth notes
       { emoji: "🎼", color: "theme-amber"  },
       { emoji: "🎸", color: "theme-coral"  },
