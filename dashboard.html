@@ -451,13 +451,14 @@
     const IS_TEACHER = String(studentClass || "").trim().toLowerCase() === "teacher";
 
     // ── GUEST MODE (Dec 2026) ────────────────────────────────
-    // "Log in as a guest" on index.html. Guests see only Staff Hero, Rhythm Tap and
-    // Note ID, no Up Next, every level unlocked, and nothing is fetched or logged.
+    // "Log in as a guest" on index.html. Guests see only Staff Hero, Rhythm Tap, Note ID and
+    // Sight Reading (generate + play, no push), no Up Next, every level unlocked, and nothing is fetched or logged.
     const IS_GUEST = sessionStorage.getItem("brmllGuest") === "true";
     const GUEST_MODULES = [
       { moduleId: "staff_hero", title: "Staff Hero", filename: "staffhero.html" },
       { moduleId: "rhythm_tap", title: "Rhythm Tap", filename: "rhythm.html"    },
       { moduleId: "note_id",    title: "Note ID",    filename: "pitch.html"     },
+      { moduleId: "sight_reading", title: "Sight Reading", filename: "sightreading.html" },
     ];
 
     const UNLOCK_ALL = sessionStorage.getItem("devUnlockAll") === "true" || IS_TEACHER || IS_GUEST;
@@ -697,7 +698,7 @@
 
     // ── MAIN: FETCH AND RENDER ───────────────────────────────
     async function loadDashboard() {
-      // Guest: no server call, no Up Next — just the three guest modules
+      // Guest: no server call, no Up Next — just the guest modules
       if (IS_GUEST) {
         document.getElementById("upNextLabel").style.display = "none";
         document.getElementById("upNextArea").style.display  = "none";
@@ -841,6 +842,7 @@
       return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
     }
     function sightReadingMeta() {
+      if (IS_GUEST) return "Make & play excerpts";
       if (IS_TEACHER) return "Make & push excerpts";
       return SIGHT_READING_TIME ? "New excerpt · " + fmtShortDate(SIGHT_READING_TIME) : "Waiting for your teacher";
     }
